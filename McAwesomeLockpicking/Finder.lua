@@ -1,0 +1,421 @@
+local _, A = ...
+local prefix, channel = "McLock1", "McAwesomeLocks"
+local searchWindow, updateInterval, heartbeat, staleAfter = 45, 3, 8, 20
+local function hidden(value)
+    return issecretvalue and issecretvalue(value)
+end
+
+-- Forever channel messages may use Name-Realm while addon whispers use Name Surname.
+local function identity(sender, guid)
+    if hidden(sender) or hidden(guid) or type(sender) ~= "string" or sender == "" then return end
+    if guid and guid ~= "" and guid == UnitGUID("player") then return end
+    local name, realm = sender:match("^([^-]+)%-?(.*)$")
+    if not name then return end
+    if guid and guid ~= "" and GetPlayerInfoByGUID then
+        local _, _, _, _, _, full, home = GetPlayerInfoByGUID(guid)
+        if not hidden(full) and full and full ~= "" then name = full end
+        if not hidden(home) and home and home ~= "" then realm = home end
+    end
+    local localRealm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not localRealm or localRealm == "" then localRealm = (GetRealmName and GetRealmName()) or "" end
+    localRealm = localRealm:gsub("%s",""):lower()
+    realm = realm:gsub("%s",""):lower()
+    local separator = Constants and Constants.CharacterNameSeparatorConsts
+    separator = separator and separator.CHARACTERNAME_SURNAME_SEPARATOR or " "
+    if separator == "" then separator = " " end
+    local first = name:find(separator,1,true)
+    local short = first and name:sub(1,first-1) or name
+    local player = UnitName("player")
+    if not hidden(player) and player and (player == short or player == name or
+        player:sub(1,#short+#separator) == short..separator) and (realm == "" or realm == localRealm) then return end
+    if realm == localRealm then realm = "" end
+    local key = short:lower().."-"..realm
+    if realm ~= "" and not sender:find("-",1,true) then sender = name.."-"..realm end
+    return key, name, sender
+end
+
+local function channelID()
+    local number = GetChannelName and GetChannelName(channel)
+    if type(number) == "number" and number > 0 then return number end
+end
+
+local function send(message, target)
+    if not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return false end
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, message, "WHISPER", target)
+    local results = Enum and Enum.SendAddonMessageResult
+    return ok and (result == nil or result == true or result == 0 or (results and result == results.Success))
+end
+
+local function busy()
+    return A.combat or InCombatLockdown()
+end
+
+local function available()
+    return A.duty and not busy() and channelID() and
+        not (UnitIsAFK and UnitIsAFK("player")) and
+        not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
+end
+
+function A:LocalRogue(map,x,y)
+    if not map or not available() or self.incoming or self.accepted or self.outgoing then return end
+    local rank = self:Skill()
+    if not rank or (self.box and rank < self.box.need) then return end
+    return {name=UnitName("player"), rank=rank, x=x, y=y, distance=0, isPlayer=true}
+end
+
+local function canInvite()
+    return not IsInGroup() or UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")
+end
+
+local function validPoint(x, y)
+    return x and y and x <= 10000 and y <= 10000 and x+y > 0
+end
+
+function A:Connect()
+    if not C_ChatInfo or not C_ChatInfo.RegisterAddonMessagePrefix then return end
+    self.connected = C_ChatInfo.RegisterAddonMessagePrefix(prefix) ~= false
+end
+
+function A:Join()
+    if channelID() then return true end
+    local join = JoinTemporaryChannel or JoinChannelByName
+    if not join or busy() or not pcall(join, channel) then
+        self.status = "Cannot join McAwesomeLocks. Check your chat channels."
+        return
+    end
+    if channelID() then return true end
+    self.joining = GetTime()+10
+    self.status = "Joining McAwesomeLocks. Try again when ready."
+end
+
+function A:ClearSearch()
+    if self.query then
+        for _, rogue in pairs(self.rogues) do
+            if not self.outgoing or self.outgoing.key ~= rogue.key then
+                self:Reply(rogue,"X")
+            end
+        end
+    end
+    self.rogues, self.query = {}, nil
+    self.page = 1
+end
+
+function A:Withdraw()
+    for _, offer in pairs(self.offers or {}) do self:Reply(offer,"X") end
+    self.offers = {}
+end
+
+function A:Cancel()
+    local request = self.outgoing or self.incoming or self.accepted
+    if not request then return end
+    self:Reply(request,"X")
+    self.rogues[request.key] = nil
+    self.outgoing, self.incoming, self.accepted = nil,nil,nil
+    self.status = "Request cleared."
+    self:Refresh()
+end
+
+function A:CheckZone()
+    local map,x,y = self:Location()
+    if self.map ~= map then
+        self:Withdraw()
+        self:Cancel()
+        self:ClearSearch()
+        self.map = map
+        self.status = map and "Zone changed. Search again." or "Waiting for a valid zone position."
+    end
+    return map,x,y
+end
+
+function A:StopDuty()
+    self:Withdraw()
+    if self.incoming or self.accepted then self:Cancel() end
+    self.duty = nil
+    self.status = "Off duty."
+    self:Refresh()
+end
+
+function A:ToggleDuty()
+    if self.duty then return self:StopDuty() end
+    if busy() or not self:Skill() or not self:CheckZone() then
+        self.status = "Requires Lockpicking skill and a valid location outside combat."
+    elseif self.connected and self:Join() then
+        self.duty = true
+        self.status = "Available. Your rank and position are shared with matching searches."
+    end
+    self:Refresh()
+end
+
+function A:Search()
+    if self.outgoing or self.incoming or self.accepted then return end
+    self:Scan()
+    local map = self:CheckZone()
+    if busy() or not self.box or not map then return end
+    if not self.connected then
+        self.status = "Addon messaging unavailable."
+    elseif self:Join() then
+        self:ClearSearch()
+        local now = GetTime()
+        self.sequence = (self.sequence or 0)+1
+        local token = tostring(math.floor(now*1000)) .. tostring(self.sequence)
+        local packet = ("Q:%s:%d:%d"):format(token,map,self.box.id)
+        local chat = C_ChatInfo.SendChatMessage or SendChatMessage
+        local ok, result = pcall(chat, prefix.." "..packet, "CHANNEL", nil, channelID())
+        if ok and result ~= false then
+            self.query = { token=token, untilTime=now+searchWindow, box=self.box.id, renew=now+25 }
+            self.status = "Searching for available rogues in this zone..."
+        else
+            self.status = "Search blocked. Try again outside combat."
+        end
+    end
+    self:Refresh()
+end
+
+function A:ChannelLine(line, sender, _, _, _, _, _, _, base, _, _, guid)
+    if not available() or self.incoming or self.accepted or self.outgoing then return end
+    if issecretvalue and (issecretvalue(line) or issecretvalue(sender) or issecretvalue(base)) then return end
+    if type(base) ~= "string" or base:lower() ~= channel:lower() or type(sender) ~= "string" then return end
+    local key, name, target = identity(sender,guid)
+    if not key or type(line) ~= "string" or #line > 64 then return end
+    local token, map, box = line:match("^McLock1 Q:(%d+):(%d+):(%d+)$")
+    if not token or #token > 20 then return end
+    local need = self.required[tonumber(box)]
+    local rank = self:Skill()
+    local here,x,y = self:CheckZone()
+    if not need or not rank or rank < need or here ~= tonumber(map) or not x then return end
+    local now = GetTime()
+    self.offers = self.offers or {}
+    local previous = self.offers[key]
+    if previous and previous.token == token then return end
+    local reply = ("A:%s:%d:%d:%d:%d:%d"):format(token,here,box,rank,x*10000,y*10000)
+    if send(reply, target) then
+        self.offers[key] = {key=key,name=name,target=target,token=token,box=tonumber(box),
+            expires=now+searchWindow,mode="0",sent=now,x=x,y=y,rank=rank}
+    end
+end
+
+-- Only answer the original searcher. A quiet heartbeat lets the finder detect disconnects.
+function A:UpdatePositions(now,rank,x,y)
+    for key,offer in pairs(self.offers or {}) do
+        if offer.expires <= now then
+            self.offers[key] = nil
+        elseif rank < self.required[offer.box] then
+            self:Reply(offer,"X")
+            self.offers[key] = nil
+        elseif now-offer.sent >= updateInterval and
+            (x ~= offer.x or y ~= offer.y or rank ~= offer.rank or now-offer.sent >= heartbeat) then
+            local packet = ("M:%s:%d:%d:%d:%d:%d"):format(offer.token,self.map,offer.box,rank,x*10000,y*10000)
+            if send(packet,offer.target) then
+                offer.sent,offer.x,offer.y,offer.rank = now,x,y,rank
+            end
+        end
+    end
+end
+
+function A:RemovePeer(sender, guid)
+    local key = identity(sender,guid)
+    if not key then return end
+    self.rogues[key] = nil
+    if self.offers then self.offers[key] = nil end
+    local request = self.outgoing or self.incoming or self.accepted
+    if request and request.key == key then
+        self.outgoing,self.incoming,self.accepted = nil,nil,nil
+        self.status = request.name.." is unavailable."
+    end
+    self:Refresh()
+end
+
+function A:ChannelNotice(event, sender, _, _, _, _, _, _, base, _, _, guid)
+    if hidden(event) or hidden(base) or type(base) ~= "string" or base:lower() ~= channel:lower() then return end
+    if event == "LEAVE" then self:RemovePeer(sender,guid) end
+    if event == "YOU_LEFT" then
+        self:ClearSearch()
+        self:StopDuty()
+        self.status = "Left McAwesomeLocks. Rejoin to search."
+        self:Refresh()
+    end
+end
+
+function A:SystemLine(line)
+    if hidden(line) or type(line) ~= "string" or not ERR_CHAT_PLAYER_NOT_FOUND_S then return end
+    local pattern = ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("([^%w])","%%%1"):gsub("%%%%s","(.+)")
+    local sender = line:match("^"..pattern.."$")
+    if sender then self:RemovePeer(sender) end
+end
+
+function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
+    if issecretvalue and (issecretvalue(tag) or issecretvalue(message) or issecretvalue(route) or issecretvalue(sender)) then return end
+    if tag ~= prefix or route ~= "WHISPER" or type(sender) ~= "string" or type(message) ~= "string" or #message > 80 then return end
+    local key,name,target = identity(sender,guid)
+    if not key then return end
+    local action, token, map, box, rest = message:match("^([AMKRXY]):(%d+):(%d+):(%d+):([%d:]+)$")
+    if not action or #token > 20 or tonumber(map) ~= self:CheckZone() then return end
+    box = tonumber(box)
+    local now = GetTime()
+    local q = self.query
+    local offer = self.offers and self.offers[key]
+    local matchingOffer = offer and offer.token == token and offer.box == box and offer.expires > now
+    if action == "K" then
+        if matchingOffer and rest == "0" then offer.expires = now+searchWindow end
+        return
+    elseif action == "X" and matchingOffer and rest == "0" then
+        self.offers[key] = nil
+        return
+    elseif action == "A" or action == "M" then
+        if not q or q.token ~= token or q.box ~= box or not self.box or self.box.id ~= box then return end
+        if not self.frame:IsShown() or self.outgoing or self.incoming or self.accepted then return end
+        local existing = self.rogues[key]
+        if action == "A" and (q.untilTime <= now or existing) then return end
+        if action == "M" and (not existing or existing.expires <= now) then return end
+        local rank, x, y = rest:match("^(%d+):(%d+):(%d+)$")
+        rank,x,y = tonumber(rank),tonumber(x),tonumber(y)
+        if not rank or rank < self.box.need or rank > 1000 or not validPoint(x,y) then return end
+        local entry = existing or {key=key,name=name,target=target,token=token,box=box,mode="0"}
+        entry.rank,entry.x,entry.y = rank,x/10000,y/10000
+        entry.expires = action == "M" and now+staleAfter or q.untilTime
+        self.rogues[key] = entry
+        if action == "A" then
+            self.status = "Choose a rogue and request a pick."
+        end
+    elseif action == "R" then
+        if not matchingOffer then return end
+        local mode,x,y = rest:match("^([12]):(%d+):(%d+)$")
+        x,y = tonumber(x),tonumber(y)
+        if not validPoint(x,y) then return end
+        self.offers[key] = nil
+        local request = {key=key,name=name,target=target,token=token,box=box,mode=mode,
+            x=x/10000,y=y/10000,expires=now+30}
+        if not available() or self.outgoing or self.incoming or self.accepted or (self:Skill() or 0) < self.required[box] then
+            self:Reply(request, "X")
+            return
+        end
+        self:Withdraw()
+        self:ClearSearch()
+        self.incoming = request
+        if not self.suppressed then self.frame:Show() end
+        self.status = "New pick request from "..name
+    else
+        local request = self.outgoing or self.incoming or self.accepted
+        if action == "X" and q and q.token == token and q.box == box then self.rogues[key] = nil end
+        if not request or request.key ~= key or request.token ~= token or request.box ~= box or request.expires <= now then
+            self:Refresh()
+            return
+        end
+        if action == "X" then
+            self.rogues[key], self.outgoing, self.incoming, self.accepted = nil,nil,nil,nil
+            self.status = name.." ended the request."
+        elseif self.outgoing and not request.accepted then
+            local mode,x,y = rest:match("^([12]):(%d+):(%d+)$")
+            x,y = tonumber(x),tonumber(y)
+            if mode ~= request.mode or not validPoint(x,y) then return end
+            request.x,request.y = x/10000,y/10000
+            request.accepted = true
+            request.expires = now+90
+            self.status = name.." accepted. Meet at the marked location."
+        end
+    end
+    self:Refresh()
+end
+
+function A:Reply(request, action)
+    local payload = request.mode
+    if action ~= "X" and action ~= "K" then
+        local map,x,y = self:Location()
+        if map ~= self.map then return false end
+        payload = ("%s:%d:%d"):format(payload,x*10000,y*10000)
+    end
+    return send(("%s:%s:%d:%d:%s"):format(action,request.token,self.map,request.box,payload),request.target)
+end
+
+function A:Request(rogue, mode)
+    if busy() or not rogue or rogue.isPlayer or self.outgoing or self.incoming or self.accepted then return end
+    self:Scan()
+    if not self:CheckZone() or not self.query or self.rogues[rogue.key] ~= rogue or rogue.expires <= GetTime() then return end
+    if mode == "1" and not canInvite() then
+        self.status = "Ask your group leader to invite the rogue, or request an invite."
+    else
+        local request = {key=rogue.key,name=rogue.name,target=rogue.target,x=rogue.x,y=rogue.y,
+            mode=mode,token=self.query.token,box=self.box.id,expires=GetTime()+30}
+        if self:Reply(request,"R") then
+            self:Withdraw()
+            self.outgoing = request
+            self:ClearSearch()
+            self.status = "Requested a pick from "..rogue.name..". Waiting for a reply."
+        else
+            self.rogues[rogue.key] = nil
+            self.status = "Request failed. Search again."
+        end
+    end
+    self:Refresh()
+end
+
+function A:Respond(accept)
+    local r = self.incoming
+    if not r or busy() or not self:CheckZone() or self.incoming ~= r then return end
+    if r.expires <= GetTime() or not available() or (self:Skill() or 0) < self.required[r.box] then accept = false end
+    if accept and r.mode == "2" and not canInvite() then
+        self.status = "Your group leader needs to invite "..r.name.."."
+        self:Refresh()
+        return
+    end
+    self.incoming = nil
+    if self:Reply(r,accept and "Y" or "X") and accept then
+        r.expires = GetTime()+90
+        self.accepted = r
+        self.status = "Accepted. Meet "..r.name.." and trade the box."
+    else
+        self.status = accept and "Reply failed." or "Request declined."
+    end
+    self:Refresh()
+end
+
+function A:Invite()
+    local r = self.accepted or self.outgoing
+    if not r or busy() or r.expires <= GetTime() or not self:CheckZone() then return end
+    if not ((self.accepted and r.mode=="2") or (r.accepted and r.mode=="1")) then return end
+    local invite = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
+    if not canInvite() then self.status = "Ask your group leader to send the invitation."
+    else
+        local ok,result = pcall(invite,r.target)
+        if ok and result ~= false then self.status = "Invite requested for "..r.name.."."
+        else self.status = "Invite unavailable. Use the group menu." end
+    end
+    self:Refresh()
+end
+
+function A:Tick()
+    local now = GetTime()
+    if self.joining and (channelID() or now >= self.joining) then
+        self.joining = nil
+        self.status = channelID() and "Channel ready. Search or go on duty." or "Channel unavailable. Try again."
+    end
+    local map,x,y
+    if self.duty or self.query or self.incoming or self.accepted or self.outgoing then map,x,y = self:CheckZone() end
+    local rank = self.duty and self:Skill() or 0
+    if self.duty and (not available() or rank == 0) then
+        self:Withdraw()
+    end
+    if map and self.duty then self:UpdatePositions(now,rank,x,y) end
+    for name, rogue in pairs(self.rogues) do
+        if rogue.expires <= now then self.rogues[name] = nil end
+    end
+    if self.query and self.query.renew <= now and self.frame:IsShown() then
+        self.query.renew = now+25
+        for _,rogue in pairs(self.rogues) do
+            self:Reply(rogue,"K")
+        end
+    end
+    if self.query and self.query.untilTime <= now and not next(self.rogues) then
+        self.query = nil
+        if not self.outgoing and not self.incoming and not self.accepted then self.status = "Search expired. Search again for fresh results." end
+    end
+    for _, key in ipairs({"incoming","outgoing","accepted"}) do
+        local r = self[key]
+        if r and r.expires <= now then
+            self.rogues[r.key] = nil
+            self[key] = nil
+            self.status = "Request expired."
+        end
+    end
+    if self.frame:IsShown() then self:Refresh() end
+end

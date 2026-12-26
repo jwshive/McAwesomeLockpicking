@@ -1,0 +1,348 @@
+name: Validate and release McAwesome Lockpicking
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      notification_only:
+        description: "Retry Discord notification for this commit's existing release (no publication)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcawesome-lockpicking-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ADDON_DIR: McAwesomeLockpicking
+  CURSEFORGE_ADDON_URL: ""
+  DISPLAY_NAME: McAwesome Lockpicking
+  TAG_SLUG: mcawesome-lockpicking
+  CURSEFORGE_GAME_VERSION: "1.60.1"
+  REQUIRES_CONFIGURATOR: "true"
+
+jobs:
+  validate:
+    name: Validate addon and release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      release_type: ${{ steps.release.outputs.release_type }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install validation dependencies
+        run: python -m pip install --disable-pip-version-check lupa==2.8 pytest==9.0.3
+
+      - name: Validate Discord release helper
+        run: python -m unittest discover -s .github/scripts -p 'test_discord_release.py'
+
+      - name: Run addon validation
+        run: python -m pytest -q "$ADDON_DIR/tests"
+
+      - name: Validate version and changelog
+        id: release
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          addon = os.environ["ADDON_DIR"]
+          forever_toc = Path(addon, f"{addon}.toc")
+          changelog = Path(addon, "CHANGELOG.md")
+
+          toc_files = sorted(Path(addon).glob("*.toc"))
+          if toc_files != [forever_toc]:
+              raise SystemExit(
+                  f"Expected exactly one release manifest named {addon}.toc; found: "
+                  + ", ".join(path.name for path in toc_files)
+              )
+
+          def toc_version(path):
+              match = re.search(r"^## Version:\s*(\S+)\s*$", path.read_text(encoding="utf-8"), re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Could not read ## Version from {path}.")
+              return match.group(1)
+
+          version = toc_version(forever_toc)
+
+          if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version):
+              raise SystemExit("Expected numeric MAJOR.MINOR.PATCH")
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and version.startswith("0."):
+              raise SystemExit("Local development builds cannot be published")
+          if os.environ["GITHUB_REPOSITORY"] != "jwshive/McAwesomeLockpicking":
+              raise SystemExit("Wrong repository")
+
+          heading = re.compile(
+              rf"^##\s+(?:\[{re.escape(version)}\](?:\([^)]+\))?|{re.escape(version)})"
+              rf"(?:\s+(?:-|—)\s+.*)?\s*$"
+          )
+          lines = changelog.read_text(encoding="utf-8").splitlines()
+          start = next((index for index, line in enumerate(lines) if heading.match(line)), None)
+          if start is None:
+              raise SystemExit(f"No changelog section found for {version}.")
+          notes = []
+          for line in lines[start + 1:]:
+              if line.startswith("## "):
+                  break
+              notes.append(line)
+          if not "\n".join(notes).strip():
+              raise SystemExit(f"The changelog section for {version} is empty.")
+
+          release_type = "release"
+          output = Path(os.environ["GITHUB_OUTPUT"])
+          with output.open("a", encoding="utf-8") as stream:
+              stream.write(f"version={version}\n")
+              stream.write(f"tag={os.environ['TAG_SLUG']}-v{version}\n")
+              stream.write(f"release_type={release_type}\n")
+              stream.write(f"prerelease={'false' if release_type == 'release' else 'true'}\n")
+          PY
+
+  release:
+    name: Package and publish release
+    if: github.event_name == 'workflow_dispatch' && !inputs.notification_only
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Enforce immutable release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          git fetch --force --tags origin
+          if git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+            tag_commit="$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")"
+            if [ "$tag_commit" != "$GITHUB_SHA" ]; then
+              echo "Release tag $RELEASE_TAG points to $tag_commit, not this workflow commit $GITHUB_SHA. Bump the TOC version and add a matching changelog section instead of replacing an existing release." >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "New releases must be dispatched from main; received $GITHUB_REF." >&2
+            exit 1
+          fi
+
+      - name: Validate publication configuration
+        shell: bash
+        env:
+          CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          CURSEFORGE_PROJECT_ID: ${{ secrets.CURSEFORGE_PROJECT_ID }}
+          MCAWESOME_CONFIGURATOR_CURSEFORGE_SLUG: mcawesome-configurator
+        run: |
+          if [ -z "$CURSEFORGE_API_TOKEN" ] || ! [[ "$CURSEFORGE_PROJECT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "CURSEFORGE_API_TOKEN and CURSEFORGE_PROJECT_ID must be configured as repository secrets." >&2
+            exit 1
+          fi
+          if [ "$CURSEFORGE_GAME_VERSION" != "1.60.1" ]; then
+            echo "CURSEFORGE_GAME_VERSION must be the verified WoW Forever version 1.60.1." >&2
+            exit 1
+          fi
+          if [ "$REQUIRES_CONFIGURATOR" = "true" ] && [ -z "$MCAWESOME_CONFIGURATOR_CURSEFORGE_SLUG" ]; then
+            echo "MCAWESOME_CONFIGURATOR_CURSEFORGE_SLUG must be configured as a repository variable." >&2
+            exit 1
+          fi
+
+      - name: Preflight Discord configuration and publication receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: python .github/scripts/discord_release.py preflight
+
+      - name: Extract curated release notes
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_NOTES: ${{ runner.temp }}/mcawesome-lockpicking-release/RELEASE_NOTES.md
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          addon = os.environ["ADDON_DIR"]
+          version = os.environ["RELEASE_VERSION"]
+          lines = Path(addon, "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+          heading = re.compile(
+              rf"^##\s+(?:\[{re.escape(version)}\](?:\([^)]+\))?|{re.escape(version)})"
+              rf"(?:\s+(?:-|—)\s+.*)?\s*$"
+          )
+          start = next((index for index, line in enumerate(lines) if heading.match(line)), None)
+          if start is None:
+              raise SystemExit(f"No changelog section found for {version}.")
+          notes = []
+          for line in lines[start + 1:]:
+              if line.startswith("## "):
+                  break
+              notes.append(line)
+          text = "\n".join(notes).strip()
+          if not text:
+              raise SystemExit(f"The changelog section for {version} is empty.")
+          destination = Path(os.environ["RELEASE_NOTES"])
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          destination.write_text(text + "\n", encoding="utf-8")
+          PY
+
+      - name: Build and verify clean addon package
+        id: package
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          release_root="$RUNNER_TEMP/$TAG_SLUG-release"
+          stage_root="$release_root/staging"
+          addon_stage="$stage_root/$ADDON_DIR"
+          archive="$release_root/$ADDON_DIR-$RELEASE_VERSION.zip"
+          rm -rf "$stage_root" "$archive"
+          mkdir -p "$addon_stage"
+
+          rsync -a             --exclude '[Tt]est*/'             --exclude '[Rr][Ee][Aa][Dd][Mm][Ee].md'             --exclude '__pycache__/'             --exclude '.pytest_cache/'             --exclude '*.pyc'             "$ADDON_DIR/" "$addon_stage/"
+
+          test -f "$addon_stage/$ADDON_DIR.toc"
+          if find "$addon_stage" -type d \( -iname 'test*' -o -iname '__pycache__' -o -iname '.pytest_cache' \) -print -quit | grep -q .; then
+            echo "The staged addon contains a development-only directory." >&2
+            exit 1
+          fi
+          if find "$addon_stage" -type f \( -iname 'readme.md' -o -iname '*.pyc' \) -print -quit | grep -q .; then
+            echo "The staged addon contains a development-only file." >&2
+            exit 1
+          fi
+
+          (cd "$stage_root" && zip -qr "$archive" "$ADDON_DIR")
+
+          if unzip -Z1 "$archive" | grep -Ev "^$ADDON_DIR/" | grep -q .; then
+            echo "The release archive contains files outside $ADDON_DIR/." >&2
+            exit 1
+          fi
+          if unzip -Z1 "$archive" | grep -Eiq '(^|/)(tests?|__pycache__|\.pytest_cache)(/|$)|\.pyc$|(^|/)readme\.md$'; then
+            echo "The release archive contains development-only files." >&2
+            exit 1
+          fi
+
+          echo "asset=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: McAwesomeLockpicking-${{ needs.validate.outputs.version }}
+          path: ${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create or update GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TYPE: ${{ needs.validate.outputs.release_type }}
+          RELEASE_PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          RELEASE_ASSET: ${{ steps.package.outputs.asset }}
+          RELEASE_NOTES: ${{ runner.temp }}/mcawesome-lockpicking-release/RELEASE_NOTES.md
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"               --title "$DISPLAY_NAME $RELEASE_VERSION"               --notes-file "$RELEASE_NOTES"               --prerelease="$RELEASE_PRERELEASE"
+            gh release upload "$RELEASE_TAG" "$RELEASE_ASSET" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" "$RELEASE_ASSET"               --repo "$GITHUB_REPOSITORY"               --target "$GITHUB_SHA"               --title "$DISPLAY_NAME $RELEASE_VERSION"               --notes-file "$RELEASE_NOTES"               --prerelease="$RELEASE_PRERELEASE"
+          fi
+
+      - name: Publish release to CurseForge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          CURSEFORGE_PROJECT_ID: ${{ secrets.CURSEFORGE_PROJECT_ID }}
+          MCAWESOME_CONFIGURATOR_CURSEFORGE_SLUG: mcawesome-configurator
+          RELEASE_TYPE: ${{ needs.validate.outputs.release_type }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_ASSET: ${{ steps.package.outputs.asset }}
+          RELEASE_NOTES: ${{ runner.temp }}/mcawesome-lockpicking-release/RELEASE_NOTES.md
+          CURSEFORGE_METADATA: ${{ runner.temp }}/mcawesome-lockpicking-release/curseforge-metadata.json
+        run: |
+          if [ "$REQUIRES_CONFIGURATOR" = "true" ]; then
+            jq -n               --arg displayName "$DISPLAY_NAME $RELEASE_VERSION"               --arg releaseType "$RELEASE_TYPE"               --arg gameVersion "$CURSEFORGE_GAME_VERSION"               --arg configuratorSlug "$MCAWESOME_CONFIGURATOR_CURSEFORGE_SLUG"               --rawfile changelog "$RELEASE_NOTES"               '{
+                displayName: $displayName,
+                releaseType: $releaseType,
+                changelogType: "markdown",
+                changelog: $changelog,
+                gameVersionNames: [$gameVersion],
+                relations: {
+                  projects: [
+                    { slug: $configuratorSlug, type: "requiredDependency" }
+                  ]
+                }
+              }' > "$CURSEFORGE_METADATA"
+          else
+            jq -n               --arg displayName "$DISPLAY_NAME $RELEASE_VERSION"               --arg releaseType "$RELEASE_TYPE"               --arg gameVersion "$CURSEFORGE_GAME_VERSION"               --rawfile changelog "$RELEASE_NOTES"               '{
+                displayName: $displayName,
+                releaseType: $releaseType,
+                changelogType: "markdown",
+                changelog: $changelog,
+                gameVersionNames: [$gameVersion]
+              }' > "$CURSEFORGE_METADATA"
+          fi
+
+          jq -e --arg gameVersion "$CURSEFORGE_GAME_VERSION" '.gameVersionNames == [$gameVersion]' "$CURSEFORGE_METADATA" >/dev/null
+
+          response="$(curl --fail-with-body             -X POST             -H "X-Api-Token: $CURSEFORGE_API_TOKEN"             -F "metadata=<$CURSEFORGE_METADATA;type=application/json"             -F "file=@$RELEASE_ASSET;type=application/zip"             "https://wow.curseforge.com/api/projects/$CURSEFORGE_PROJECT_ID/upload-file")"
+          file_id="$(jq -er '.id' <<< "$response")"
+          CURSEFORGE_FILE_ID="$file_id" python .github/scripts/discord_release.py record
+
+          {
+            echo "### $DISPLAY_NAME $RELEASE_VERSION"
+            echo ""
+            echo "- GitHub tag: \`$RELEASE_TAG\`"
+            echo "- Release channel: \`$RELEASE_TYPE\`"
+            echo "- CurseForge project: \`$CURSEFORGE_PROJECT_ID\`"
+            echo "- CurseForge file ID: \`$file_id\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  discord:
+    name: Announce published release on Discord
+    if: >-
+      ${{ always() && github.event_name == 'workflow_dispatch' &&
+          needs.validate.result == 'success' &&
+          (needs.release.result == 'success' || inputs.notification_only) }}
+    needs: [validate, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: discord-${{ github.repository }}-${{ needs.validate.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Post Discord changelog embed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASE_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK_URL }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: python .github/scripts/discord_release.py notify

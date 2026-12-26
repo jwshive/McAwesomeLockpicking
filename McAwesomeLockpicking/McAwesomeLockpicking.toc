@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: McAwesome Lockpicking
+## Notes: Find available rogues for your lockboxes in WoW Forever.
+## Author: jwshi
+## Version: 1.0.0
+## Category-enUS: Social
+## IconTexture: Interface\AddOns\McAwesomeLockpicking\Media\Icon.tga
+## RequiredDeps: McAwesomeConfigurator
+## SavedVariablesPerCharacter: McAwesomeLockpickingDB
+
+Core.lua
+Finder.lua
+UI.lua
+Configurator.lua
