@@ -1,5 +1,20 @@
 # McAwesome Lockpicking for World of Warcraft: Forever
 
+## 1.1.0
+
+### Added
+
+- The finder now shows fully revealed terrain by default on supported zone maps, including unexplored areas. Gold dots stay aligned with the zone map. Other maps use the terrain available from the game.
+
+### Changed
+
+- Available rogues now have **Rogue** and **Skill Level** columns. The list shows first and last names when available. Hover over a gold dot for coordinates and approximate distance.
+
+### Fixed
+
+- Match rogues using their trained Lockpicking rank plus the skill modifier reported by the game. The finder counts equipped bonuses once and refreshes eligibility when gear changes.
+- The **You** row shows the effective skill and its breakdown when a modifier is active.
+
 ## 1.0.0
 
 ### First public release

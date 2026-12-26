@@ -21,17 +21,27 @@ local function plain(value)
     if not issecretvalue or not issecretvalue(value) then return value end
 end
 
+-- Use one skill snapshot. The client aggregates equipment bonuses in modifier.
+local function effectiveSkill(rank, modifier)
+    rank, modifier = plain(rank), plain(modifier)
+    if type(rank) ~= "number" or rank <= 0 then return end
+    if type(modifier) ~= "number" then modifier = 0 end
+    local total = rank + modifier
+    if total > 0 then return total, rank, modifier end
+end
+
 function A:Skill()
     if select(2, UnitClass("player")) ~= "ROGUE" then return end
     if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
         local ok, info = pcall(C_SkillInfo.GetSkillLineInfoByID, 633)
-        local rank = ok and plain(info) and plain(info.rank)
-        if type(rank) == "number" and rank > 0 then return rank end
+        if ok and type(plain(info)) == "table" and type(plain(info.rank)) == "number" then
+            return effectiveSkill(info.rank, info.modifier)
+        end
     end
     if GetNumSkillLines and GetSkillLineInfo then
         for i = 1, GetNumSkillLines() do
-            local name, header, _, rank = GetSkillLineInfo(i)
-            if not header and name == "Lockpicking" and type(rank) == "number" and rank > 0 then return rank end
+            local name, header, _, rank, _, modifier = GetSkillLineInfo(i)
+            if not header and name == "Lockpicking" then return effectiveSkill(rank, modifier) end
         end
     end
 end
@@ -121,8 +131,15 @@ function A:Event(event, ...)
         self:RefreshClassColor()
         self:CheckZone()
         self:Scan()
+    elseif event == "MAP_EXPLORATION_UPDATED" then
+        if not self.fullTerrain then
+            self.artMap = nil
+            self:Refresh()
+        end
     elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
         if self.frame:IsShown() then self:Scan() end
+    elseif event == "SKILL_LINES_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED" then
+        if self.duty then self:Tick() end
     elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
         self.combat = event == "PLAYER_REGEN_DISABLED"
         self:CombatVisibility()
@@ -144,7 +161,8 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({"ADDON_LOADED","PLAYER_LOGIN","PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA",
-    "BAG_UPDATE_DELAYED","GET_ITEM_INFO_RECEIVED","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED",
+    "BAG_UPDATE_DELAYED","GET_ITEM_INFO_RECEIVED","MAP_EXPLORATION_UPDATED","SKILL_LINES_CHANGED","PLAYER_EQUIPMENT_CHANGED",
+    "PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED",
     "CHAT_MSG_ADDON","CHAT_MSG_CHANNEL","CHAT_MSG_CHANNEL_NOTICE","CHAT_MSG_SYSTEM",
     "PLAYER_LOGOUT","GROUP_ROSTER_UPDATE","CHANNEL_UI_UPDATE"}) do
     events:RegisterEvent(event)

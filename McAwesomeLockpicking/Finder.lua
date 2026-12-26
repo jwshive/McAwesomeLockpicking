@@ -5,29 +5,53 @@ local function hidden(value)
     return issecretvalue and issecretvalue(value)
 end
 
+local separator = Constants and Constants.CharacterNameSeparatorConsts
+separator = separator and separator.CHARACTERNAME_SURNAME_SEPARATOR or " "
+if separator == "" then separator = " " end
+
+local function displayName(name)
+    if hidden(name) or type(name) ~= "string" or name == "" then return end
+    local base = name:match("^[^-]+")
+    if not base then return end
+    local first = base:find(separator,1,true)
+    if first then return base:sub(1,first-1).." "..base:sub(first+#separator) end
+    return base
+end
+
+local function playerName()
+    local full = GetUnitName and displayName(GetUnitName("player"))
+    if full and full:find(" ",1,true) then return full end
+    -- Forever returns the surname as the second value of UnitName.
+    local first,surname = UnitName("player")
+    first = displayName(first)
+    if first and not first:find(" ",1,true) and not hidden(surname) and type(surname) == "string" and surname ~= "" then
+        return first.." "..surname
+    end
+    return first or full
+end
+
 -- Forever channel messages may use Name-Realm while addon whispers use Name Surname.
 local function identity(sender, guid)
     if hidden(sender) or hidden(guid) or type(sender) ~= "string" or sender == "" then return end
     if guid and guid ~= "" and guid == UnitGUID("player") then return end
     local name, realm = sender:match("^([^-]+)%-?(.*)$")
+    name = displayName(name)
     if not name then return end
     if guid and guid ~= "" and GetPlayerInfoByGUID then
         local _, _, _, _, _, full, home = GetPlayerInfoByGUID(guid)
-        if not hidden(full) and full and full ~= "" then name = full end
+        full = displayName(full)
+        if full and full:find(" ",1,true) then name = full end
         if not hidden(home) and home and home ~= "" then realm = home end
     end
     local localRealm = GetNormalizedRealmName and GetNormalizedRealmName()
     if not localRealm or localRealm == "" then localRealm = (GetRealmName and GetRealmName()) or "" end
     localRealm = localRealm:gsub("%s",""):lower()
     realm = realm:gsub("%s",""):lower()
-    local separator = Constants and Constants.CharacterNameSeparatorConsts
-    separator = separator and separator.CHARACTERNAME_SURNAME_SEPARATOR or " "
-    if separator == "" then separator = " " end
-    local first = name:find(separator,1,true)
-    local short = first and name:sub(1,first-1) or name
-    local player = UnitName("player")
-    if not hidden(player) and player and (player == short or player == name or
-        player:sub(1,#short+#separator) == short..separator) and (realm == "" or realm == localRealm) then return end
+    local short = name:match("^%S+")
+    if not short then return end
+    local player = playerName()
+    if player and (player == name or (name == short and player:match("^%S+") == short)) and
+        (realm == "" or realm == localRealm) then return end
     if realm == localRealm then realm = "" end
     local key = short:lower().."-"..realm
     if realm ~= "" and not sender:find("-",1,true) then sender = name.."-"..realm end
@@ -58,9 +82,11 @@ end
 
 function A:LocalRogue(map,x,y)
     if not map or not available() or self.incoming or self.accepted or self.outgoing then return end
-    local rank = self:Skill()
+    local rank,base,modifier = self:Skill()
     if not rank or (self.box and rank < self.box.need) then return end
-    return {name=UnitName("player"), rank=rank, x=x, y=y, distance=0, isPlayer=true}
+    local name = playerName()
+    if not name then return end
+    return {name=name, rank=rank, base=base, modifier=modifier, x=x, y=y, distance=0, isPlayer=true}
 end
 
 local function canInvite()
@@ -248,14 +274,31 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
     if tag ~= prefix or route ~= "WHISPER" or type(sender) ~= "string" or type(message) ~= "string" or #message > 80 then return end
     local key,name,target = identity(sender,guid)
     if not key then return end
-    local action, token, map, box, rest = message:match("^([AMKRXY]):(%d+):(%d+):(%d+):([%d:]+)$")
+    local action, token, map, box, rest = message:match("^([AMKNRXY]):(%d+):(%d+):(%d+):(.+)$")
     if not action or #token > 20 or tonumber(map) ~= self:CheckZone() then return end
+    if action ~= "N" and not rest:match("^[%d:]+$") then return end
     box = tonumber(box)
     local now = GetTime()
     local q = self.query
     local offer = self.offers and self.offers[key]
     local matchingOffer = offer and offer.token == token and offer.box == box and offer.expires > now
-    if action == "K" then
+    if action == "N" then
+        -- Ask only the matched rogue for a surname when the client supplied a short name.
+        if rest == "0" and matchingOffer then
+            local full = playerName()
+            if full and full:find(" ",1,true) then
+                send(("N:%s:%d:%d:%s"):format(token,self.map,box,full),offer.target)
+            end
+        elseif q and q.token == token and q.box == box then
+            local entry = self.rogues[key]
+            local first = rest:match("^(%S+) %S+$")
+            if entry and entry.expires > now and first and first == entry.name and not rest:find("[%c|:%-]") then
+                entry.name = rest
+                self:Refresh()
+            end
+        end
+        return
+    elseif action == "K" then
         if matchingOffer and rest == "0" then offer.expires = now+searchWindow end
         return
     elseif action == "X" and matchingOffer and rest == "0" then
@@ -271,10 +314,12 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
         rank,x,y = tonumber(rank),tonumber(x),tonumber(y)
         if not rank or rank < self.box.need or rank > 1000 or not validPoint(x,y) then return end
         local entry = existing or {key=key,name=name,target=target,token=token,box=box,mode="0"}
+        if name:find(" ",1,true) then entry.name = name end
         entry.rank,entry.x,entry.y = rank,x/10000,y/10000
         entry.expires = action == "M" and now+staleAfter or q.untilTime
         self.rogues[key] = entry
         if action == "A" then
+            if not name:find(" ",1,true) then self:Reply(entry,"N") end
             self.status = "Choose a rogue and request a pick."
         end
     elseif action == "R" then
@@ -283,6 +328,7 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
         x,y = tonumber(x),tonumber(y)
         if not validPoint(x,y) then return end
         self.offers[key] = nil
+        if not name:find(" ",1,true) then name = offer.name end
         local request = {key=key,name=name,target=target,token=token,box=box,mode=mode,
             x=x/10000,y=y/10000,expires=now+30}
         if not available() or self.outgoing or self.incoming or self.accepted or (self:Skill() or 0) < self.required[box] then
@@ -311,7 +357,7 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
             request.x,request.y = x/10000,y/10000
             request.accepted = true
             request.expires = now+90
-            self.status = name.." accepted. Meet at the marked location."
+            self.status = request.name.." accepted. Meet at the marked location."
         end
     end
     self:Refresh()
@@ -319,7 +365,7 @@ end
 
 function A:Reply(request, action)
     local payload = request.mode
-    if action ~= "X" and action ~= "K" then
+    if action ~= "X" and action ~= "K" and action ~= "N" then
         local map,x,y = self:Location()
         if map ~= self.map then return false end
         payload = ("%s:%d:%d"):format(payload,x*10000,y*10000)

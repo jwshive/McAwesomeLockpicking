@@ -55,6 +55,9 @@ local function marker(parent)
         pin.halo:Show()
         GameTooltip:SetOwner(pin,"ANCHOR_RIGHT")
         GameTooltip:SetText(pin.nameText)
+        local location = ("%.1f, %.1f"):format(pin.x*100,pin.y*100)
+        if type(pin.distance) == "number" then location = location..("   ~%.0f yd"):format(pin.distance) end
+        GameTooltip:AddLine(location,1,1,1)
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave",function()
@@ -65,10 +68,61 @@ local function marker(parent)
     return pin
 end
 
+-- Map tiles use a full tile at the edges. Overlay files are padded only
+-- to the next power of two, so their transparent padding needs a different crop.
+local function paddedSize(size)
+    local padded = 16
+    while padded < size do padded = padded*2 end
+    return padded
+end
+
+function A:DrawOverlays(map,layer,scale)
+    local artID = C_Map.GetMapArtID and C_Map.GetMapArtID(map)
+    local pieces = self.mapOverlays[artID]
+    self.fullTerrain = pieces ~= nil
+    if not pieces then
+        pieces = {}
+        local getExplored = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+        local ok, explored = pcall(getExplored,map)
+        if ok and explored then
+            for _,info in ipairs(explored) do
+                if not info.isShownByMouseOver and info.fileDataIDs then
+                    pieces[#pieces+1] = {info.offsetX,info.offsetY,info.textureWidth,info.textureHeight,unpack(info.fileDataIDs)}
+                end
+            end
+        end
+    end
+    local tw,th = layer.tileWidth,layer.tileHeight
+    local count = 0
+    for _,piece in ipairs(pieces) do
+        local left,top,width,height = unpack(piece,1,4)
+        local cols = math.ceil(width/tw)
+        for i=5,#piece do
+            local dx,dy = (i-5)%cols*tw,math.floor((i-5)/cols)*th
+            local x,y = left+dx,top+dy
+            local pw,ph = math.min(tw,width-dx),math.min(th,height-dy)
+            local visibleW,visibleH = math.min(pw,layer.layerWidth-x),math.min(ph,layer.layerHeight-y)
+            if visibleW>0 and visibleH>0 then
+                count = count+1
+                local tile = self.overlays[count] or self.canvas:CreateTexture(nil,"ARTWORK",nil,1)
+                self.overlays[count] = tile
+                tile:ClearAllPoints()
+                tile:SetPoint("TOPLEFT",x*scale,-y*scale)
+                tile:SetSize(visibleW*scale,visibleH*scale)
+                tile:SetTexture(piece[i])
+                tile:SetTexCoord(0,visibleW/paddedSize(pw),0,visibleH/paddedSize(ph))
+                tile:Show()
+            end
+        end
+    end
+end
+
 function A:DrawMap(map)
     if self.artMap == map then return end
     self.artMap = nil
+    self.fullTerrain = nil
     for _, tile in ipairs(self.tiles) do tile:Hide() end
+    for _, tile in ipairs(self.overlays) do tile:Hide() end
     local canvas = self.canvas
     canvas:SetSize(320,214)
     self.grid:SetShown(map ~= nil)
@@ -99,10 +153,13 @@ function A:DrawMap(map)
             tile:Show()
         end
     end
+    self:DrawOverlays(map,layer,scale)
 end
 
-local function place(pin,canvas,x,y,name)
+local function place(pin,canvas,x,y,name,distance)
     pin.nameText = name
+    pin.distance = distance
+    pin.x,pin.y = x,y
     pin:ClearAllPoints()
     pin:SetPoint("CENTER",canvas,"TOPLEFT",x*canvas:GetWidth(),-y*canvas:GetHeight())
     pin:Show()
@@ -185,7 +242,7 @@ function A:Layout()
 end
 
 function A:Build()
-    self.headings,self.tiles,self.rows = {},{},{}
+    self.headings,self.tiles,self.overlays,self.rows = {},{},{},{}
     local f = CreateFrame("Frame","McAwesomeLockpickingWindow",UIParent,"BackdropTemplate")
     self.frame = f
     f:Hide()
@@ -262,12 +319,23 @@ function A:Build()
     self.playerPin = marker(self.canvas)
     self.legend = label(f,14,330,320)
     self.meetingPin = marker(self.canvas)
+    local nameX, skillX, right = 350, 604, 732
+    self.rogueHeader = label(f,nameX,106,skillX-nameX-12,true)
+    self.rogueHeader:SetText("Rogue")
+    self.skillHeader = label(f,skillX,106,right-skillX,true)
+    self.skillHeader:SetText("Skill Level")
+    self.columnDivider = f:CreateTexture(nil,"ARTWORK")
+    self.columnDivider:SetColorTexture(.18,.31,.43,1)
+    self.columnDivider:SetPoint("TOPLEFT",skillX-12,-106)
+    self.columnDivider:SetSize(1,17)
     for i=1,5 do
-        local y = 106+(i-1)*44
-        local row = {label=label(f,350,y,382),pin=marker(self.canvas)}
+        local y = 128+(i-1)*42
+        local row = {label=label(f,nameX,y,skillX-nameX-12),pin=marker(self.canvas)}
+        row.skill = label(f,skillX,y,right-skillX)
+        row.skill:SetTextColor(.38,.85,.48)
         local nameArea = CreateFrame("Frame",nil,f)
-        nameArea:SetPoint("TOPLEFT",350,-y)
-        nameArea:SetSize(382,15)
+        nameArea:SetPoint("TOPLEFT",nameX,-y)
+        nameArea:SetSize(skillX-nameX-12,15)
         nameArea:EnableMouse(true)
         nameArea:SetScript("OnEnter",function()
             if row.rogue then
@@ -288,15 +356,15 @@ function A:Build()
         end
         self.rows[i] = row
     end
-    self.prev = button(f,350,330,70,"Back",function() self.page=self.page-1; self:Refresh() end)
-    self.next = button(f,426,330,70,"Next",function() self.page=self.page+1; self:Refresh() end)
-    self.accept = button(f,350,330,92,"Accept",function() self:Respond(true) end)
-    self.decline = button(f,448,330,92,"Decline",function() self:Respond(false) end)
-    self.invite = button(f,350,330,155,"Send invite",function() self:Invite() end)
-    self.done = button(f,548,330,184,"Clear request",function() self:Cancel() end)
-    self.notice = label(f,14,365,716)
+    self.prev = button(f,350,340,70,"Back",function() self.page=self.page-1; self:Refresh() end)
+    self.next = button(f,426,340,70,"Next",function() self.page=self.page+1; self:Refresh() end)
+    self.accept = button(f,350,340,92,"Accept",function() self:Respond(true) end)
+    self.decline = button(f,448,340,92,"Decline",function() self:Respond(false) end)
+    self.invite = button(f,350,340,155,"Send invite",function() self:Invite() end)
+    self.done = button(f,548,340,184,"Clear request",function() self:Cancel() end)
+    self.notice = label(f,14,373,716)
     self.notice:SetWordWrap(true)
-    self.notice:SetHeight(38)
+    self.notice:SetHeight(32)
     self:RefreshClassColor()
     f:SetScript("OnShow",function() self:CheckZone(); self:Scan() end)
     f:SetScript("OnHide",function()
@@ -343,6 +411,9 @@ function A:Refresh()
     local pages = math.max(1,math.ceil(#list/5))
     self.page = math.min(pages,math.max(1,self.page or 1))
     self.title:SetText(("Available rogues  (%d)"):format(#list))
+    self.rogueHeader:SetShown(not r)
+    self.skillHeader:SetShown(not r)
+    self.columnDivider:SetShown(not r)
     self.prev:SetShown(not r and self.page>1)
     self.next:SetShown(not r and self.page<pages)
     self.accept:SetShown(self.incoming~=nil)
@@ -354,6 +425,7 @@ function A:Refresh()
         row.rogue = entry
         row.nameArea:SetShown(entry~=nil)
         row.label:SetText("")
+        row.skill:SetText("")
         local remote = entry and not entry.isPlayer
         if not remote then row.pin:Hide() end
         row.mine:SetEnabled(ready)
@@ -361,15 +433,20 @@ function A:Refresh()
         row.mine:SetShown(remote or false)
         row.theirs:SetShown(remote or false)
         if entry and entry.isPlayer then
-            row.label:SetText(("|cffffca21You|r   %s   |cff61d97a%d|r   %.1f, %.1f"):format(entry.name,entry.rank,x*100,y*100))
+            local skill = tostring(entry.rank)
+            if entry.modifier ~= 0 then
+                skill = ("%d (%d%+d)"):format(entry.rank,entry.base,entry.modifier)
+            end
+            row.label:SetText("|cffffca21You|r   "..entry.name)
+            row.skill:SetText(skill)
         elseif entry then
-            local range = w and h and ("  ~%d yd"):format(entry.distance) or ""
-            row.label:SetText(("%s   |cff61d97a%d|r   %.1f, %.1f%s"):format(entry.name,entry.rank,entry.x*100,entry.y*100,range))
-            place(row.pin,self.canvas,entry.x,entry.y,entry.name)
+            row.label:SetText(entry.name)
+            row.skill:SetText(tostring(entry.rank))
+            place(row.pin,self.canvas,entry.x,entry.y,entry.name,w and h and entry.distance)
         end
     end
     if not r or not map or map ~= self.map then self.meetingPin:Hide() end
-    self.legend:SetText(map and (r or #list>0) and "Hover over a gold dot to see the player." or "")
+    self.legend:SetText(map and (r or #list>0) and "Hover over a dot for location details." or "")
     if r then
         self.title:SetText(self.incoming and "Incoming request" or (self.outgoing and not r.accepted and "Waiting for reply" or "Meeting up"))
         if map and map == self.map then place(self.meetingPin,self.canvas,r.x,r.y,r.name) end

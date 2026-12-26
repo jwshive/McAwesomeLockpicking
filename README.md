@@ -12,19 +12,25 @@ Both players need McAwesome Lockpicking and McAwesome Configurator. Rogues choos
 
 1. Left-click the lock icon on the minimap or type `/mclock` to open the finder. Use **<** and **>** to select a box. The finder counts matching containers in your carried bags and shows the required skill. It supports 23 container types. Bank contents stay outside the search.
 2. Click **Search this zone**. On first use, wait for the McAwesomeLocks channel to join, then click again if prompted.
-3. Pick a rogue from the nearest-first list. Gold dots mark the available rogues on the current page, including you when eligible. Hover over a dot to see the name, or hover over a name to highlight its dot. If map artwork is unavailable, the dots appear on a coordinate grid.
+3. Pick a rogue from the nearest-first list. **Rogue** shows the character's full name when available. **Skill Level** shows their effective Lockpicking skill. Hover over a name to highlight its gold dot. Hover over the dot for the name, coordinates and estimated distance. If map artwork is unavailable, the dots appear on a coordinate grid.
 4. Click **Request + invite rogue** to offer an invitation or **Request + ask for invite** to ask the rogue to invite you. After acceptance, the designated inviter clicks **Send invite**. Group permissions still apply.
 5. Meet at the last reported position and trade the box in person. Click **Clear request** to end the meeting early.
 
 ## Offer lockpicking
 
-While on duty, you appear at the top of **Available rogues** as **You**. Your row shows your rank and coordinates. You can see yourself before searching or without a box. Selecting a box above your skill removes your row until you select one you can open.
+While on duty, you appear at the top of **Available rogues** as **You**. Your row shows your name and effective skill. The finder counts the game's skill modifier once. For example, with 270 trained skill and a +5 bonus from Dark Leather Gloves, you see **275 (270+5)** and qualify for a 275 lock. You can see yourself before searching or without a box. Selecting a box above your effective skill hides your row.
 
 Open `/mclock` and click **Go on duty** outside combat. If the channel is joining, click again once ready. Closing the window keeps you available. Choose **Accept** or **Decline** when a request arrives. Click **Go off duty** to stop sharing. Reloading also ends duty.
 
 Searches send a short chat line containing the map and item IDs to the shared McAwesomeLocks channel. Replies, movement updates and requests use addon whispers. New rogues can respond for 45 seconds. With the updated addon on both sides, listed rogues report movement about every three seconds while the finder stays open. A live listing expires after 20 seconds without updates. Closing the finder or changing boxes ends the search.
 
 The customer shares their location when requesting a pick. The meeting dot shows the last position reported during the request. Unanswered requests expire after 30 seconds and accepted meetings after 90 seconds.
+
+## Zone maps
+
+The finder shows roads and landmarks in unexplored areas by default on supported zone maps, including Elwynn Forest. This affects only the finder. Your exploration progress stays the same. Where full terrain is unavailable, the finder uses the artwork the game provides.
+
+The [overlay placement data](McAwesomeLockpicking/MapOverlays.lua) comes from OpenMap contributors under the MIT license. The game supplies the map textures.
 
 ## Configuration
 
