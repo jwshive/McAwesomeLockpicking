@@ -1,5 +1,25 @@
 # McAwesome Lockpicking for World of Warcraft: Forever
 
+## 1.2.0
+
+Both players need 1.2.0 for the updated search replies.
+
+### Added
+
+- **Skill Level** shows trained Lockpicking. **Effective Skill Level** adds five points and the game's gear modifier. Both values update when a rogue changes gear.
+- Click **Search this zone** in **All rogues** to find on-duty rogues even with empty bags. Select a box before searching to filter by skill and enable pick requests.
+- Each manual search shows results for 30 seconds. Moving rogues update their dots during that window, and going off duty removes a listing immediately.
+- Click a rogue's name to open a whisper, even without a lockbox. Right-click a sender's name in chat to invite them through the game's player menu.
+
+### Fixed
+
+- Searches and pick requests use the effective skill shown in the finder. A rogue with 270 trained skill and no gear bonus qualifies for a 275 lock.
+- The **Available Rogues** list shows names without a checking indicator. The finder recognizes alternate spellings of a player's name during the same search.
+- Clicking a rogue's name now tries the next available WoW chat function if the first one fails.
+- If a channel search gets no reply within three seconds, the finder tries private addon whispers to members of McAwesomeLocks. This also covers broadcasts the game accepts but never delivers.
+- **Search this zone** sends a channel chat query even if the addon broadcast reports success. On-duty rogues answer matching searches quietly.
+- The finder now recognizes 19 containers with known sources in World of Warcraft: Forever. Removed Deprecated Test Strongbox and [DNT] Super Strong Lockbox, plus Dark Iron Lockbox and Puzzle Box, which lack confirmed player sources.
+
 ## 1.1.0
 
 ### Added
@@ -55,7 +75,7 @@ Both players need McAwesome Lockpicking and McAwesome Configurator for World of 
 ### Added
 
 - Left-click the minimap lock to toggle the finder, right-click for settings or drag it to a new position. Configurator saves the position and visibility.
-- Eligible on-duty rogues now see their own rank and position under **Available rogues** before searching.
+- Eligible on-duty rogues now see their own rank and position under **Available Rogues** before searching.
 
 ## 0.1.0
 

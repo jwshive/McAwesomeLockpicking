@@ -1,6 +1,13 @@
 local _, A = ...
 local prefix, channel = "McLock1", "McAwesomeLocks"
-local searchWindow, updateInterval, heartbeat, staleAfter = 45, 3, 8, 20
+local searchWindow, updateInterval = 30, 3
+local replyWait = 3
+local function canOpen(effective, boxID)
+    if not effective or effective <= 0 then return false end
+    if boxID == 0 then return true end
+    local need = A.required[boxID]
+    return need ~= nil and effective >= need
+end
 local function hidden(value)
     return issecretvalue and issecretvalue(value)
 end
@@ -63,9 +70,9 @@ local function channelID()
     if type(number) == "number" and number > 0 then return number end
 end
 
-local function send(message, target)
+local function send(message, target, route)
     if not C_ChatInfo or not C_ChatInfo.SendAddonMessage then return false end
-    local ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, message, "WHISPER", target)
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, message, route or "WHISPER", target)
     local results = Enum and Enum.SendAddonMessageResult
     return ok and (result == nil or result == true or result == 0 or (results and result == results.Success))
 end
@@ -82,11 +89,11 @@ end
 
 function A:LocalRogue(map,x,y)
     if not map or not available() or self.incoming or self.accepted or self.outgoing then return end
-    local rank,base,modifier = self:Skill()
-    if not rank or (self.box and rank < self.box.need) then return end
+    local effective,rank = self:Skill()
+    if not canOpen(effective, self.box and self.box.id or 0) then return end
     local name = playerName()
     if not name then return end
-    return {name=name, rank=rank, base=base, modifier=modifier, x=x, y=y, distance=0, isPlayer=true}
+    return {name=name, rank=rank, effective=effective, x=x, y=y, distance=0, isPlayer=true}
 end
 
 local function canInvite()
@@ -104,6 +111,7 @@ end
 
 function A:Join()
     if channelID() then return true end
+    if self.joining then return end
     local join = JoinTemporaryChannel or JoinChannelByName
     if not join or busy() or not pcall(join, channel) then
         self.status = "Cannot join McAwesomeLocks. Check your chat channels."
@@ -111,10 +119,11 @@ function A:Join()
     end
     if channelID() then return true end
     self.joining = GetTime()+10
-    self.status = "Joining McAwesomeLocks. Try again when ready."
+    self.status = "Joining McAwesomeLocks..."
 end
 
 function A:ClearSearch()
+    self.pendingSearch = nil
     if self.query then
         for _, rogue in pairs(self.rogues) do
             if not self.outgoing or self.outgoing.key ~= rogue.key then
@@ -148,7 +157,7 @@ function A:CheckZone()
         self:Cancel()
         self:ClearSearch()
         self.map = map
-        self.status = map and "Zone changed. Search again." or "Waiting for a valid zone position."
+        self.status = map and self.searchPrompt or "Waiting for a valid zone position."
     end
     return map,x,y
 end
@@ -172,11 +181,62 @@ function A:ToggleDuty()
     self:Refresh()
 end
 
-function A:Search()
+-- Only contact members of our own channel, and skip rogues already updating us.
+local function roster()
+    if not GetNumDisplayChannels or not GetChannelDisplayInfo or not C_ChatInfo.GetChannelRosterInfo then return end
+    for index=1,GetNumDisplayChannels() or 0 do
+        local name,header,_,_,count = GetChannelDisplayInfo(index)
+        if not hidden(name) and type(name)=="string" and name:lower()==channel:lower() and
+            not hidden(header) and not header and not hidden(count) and type(count)=="number" and count > 0 then
+            return index,count
+        end
+    end
+end
+
+function A:StartWhisperSearch(q)
+    q.fallbackAt = nil
+    local index,count = roster()
+    if index then
+        q.roster = {index=index,count=count,cursor=1}
+    end
+    if not next(self.rogues) then
+        if index then
+            self.status = "Checking for available rogues..."
+        elseif q.echo then
+            self.status = "Channel search received. No rogue replies yet. Roster unavailable."
+        elseif q.chatSent then
+            self.status = "No channel echo or rogue replies. Roster unavailable."
+        else
+            self.status = "No replies. Channel roster unavailable. Try Search this zone."
+        end
+    end
+end
+
+function A:PollMember(q)
+    local scan = q.roster
+    local name,header,_,_,count = GetChannelDisplayInfo(scan.index)
+    if hidden(name) or type(name)~="string" or name:lower()~=channel:lower() then
+        q.roster = nil
+        return
+    end
+    if hidden(header) or header or hidden(count) or type(count)~="number" then q.roster = nil; return end
+    while scan.cursor <= math.min(scan.count,count) do
+        local member,_,_,guid = C_ChatInfo.GetChannelRosterInfo(scan.index,scan.cursor)
+        scan.cursor = scan.cursor+1
+        local key,_,target = identity(member,guid)
+        if key and not self.rogues[key] then
+            send(q.packet,target)
+            return
+        end
+    end
+    q.roster = nil
+    if not next(self.rogues) then self.status = "No replies yet. Click Search this zone to try again." end
+end
+
+function A:Search(clicked)
     if self.outgoing or self.incoming or self.accepted then return end
-    self:Scan()
     local map = self:CheckZone()
-    if busy() or not self.box or not map then return end
+    if busy() or not map or not self.frame:IsShown() then return end
     if not self.connected then
         self.status = "Addon messaging unavailable."
     elseif self:Join() then
@@ -184,55 +244,83 @@ function A:Search()
         local now = GetTime()
         self.sequence = (self.sequence or 0)+1
         local token = tostring(math.floor(now*1000)) .. tostring(self.sequence)
-        local packet = ("Q:%s:%d:%d"):format(token,map,self.box.id)
-        local chat = C_ChatInfo.SendChatMessage or SendChatMessage
-        local ok, result = pcall(chat, prefix.." "..packet, "CHANNEL", nil, channelID())
-        if ok and result ~= false then
-            self.query = { token=token, untilTime=now+searchWindow, box=self.box.id, renew=now+25 }
-            self.status = "Searching for available rogues in this zone..."
-        else
-            self.status = "Search blocked. Try again outside combat."
+        local boxID = self.box and self.box.id or 0
+        local packet = ("Q:%s:%d:%d"):format(token,map,boxID)
+        local q = {token=token,packet=packet,box=boxID,untilTime=now+searchWindow}
+        self.query = q
+        self.status = "Searching for available rogues in this zone..."
+        local number = channelID()
+        local sent = send(packet,tostring(number),"CHANNEL")
+        -- Forever may accept an addon broadcast without delivering it.
+        -- Regular channel chat requires the player's original click.
+        if clicked then
+            local chat = C_ChatInfo.SendChatMessage or SendChatMessage
+            local ok,result = pcall(chat,prefix.." "..packet,"CHANNEL",nil,number)
+            q.chatSent = ok and result ~= false
+            sent = sent or q.chatSent
         end
+        q.fallbackAt = sent and now+replyWait or now
+    elseif self.joining then
+        self.pendingSearch = true
     end
     self:Refresh()
 end
 
 function A:ChannelLine(line, sender, _, _, _, _, _, _, base, _, _, guid)
-    if not available() or self.incoming or self.accepted or self.outgoing then return end
-    if issecretvalue and (issecretvalue(line) or issecretvalue(sender) or issecretvalue(base)) then return end
+    if hidden(line) or hidden(sender) or hidden(base) or hidden(guid) then return end
     if type(base) ~= "string" or base:lower() ~= channel:lower() or type(sender) ~= "string" then return end
-    local key, name, target = identity(sender,guid)
-    if not key or type(line) ~= "string" or #line > 64 then return end
-    local token, map, box = line:match("^McLock1 Q:(%d+):(%d+):(%d+)$")
-    if not token or #token > 20 then return end
-    local need = self.required[tonumber(box)]
-    local rank = self:Skill()
-    local here,x,y = self:CheckZone()
-    if not need or not rank or rank < need or here ~= tonumber(map) or not x then return end
-    local now = GetTime()
-    self.offers = self.offers or {}
-    local previous = self.offers[key]
-    if previous and previous.token == token then return end
-    local reply = ("A:%s:%d:%d:%d:%d:%d"):format(token,here,box,rank,x*10000,y*10000)
-    if send(reply, target) then
-        self.offers[key] = {key=key,name=name,target=target,token=token,box=tonumber(box),
-            expires=now+searchWindow,mode="0",sent=now,x=x,y=y,rank=rank}
+    if type(line) == "string" and line:sub(1,#prefix+1) == prefix.." " then
+        local packet = line:sub(#prefix+2)
+        if self.query and packet == self.query.packet and guid and guid == UnitGUID("player") then
+            self.query.echo = true
+            return
+        end
+        self:AnswerSearch(packet,sender,guid)
     end
 end
 
--- Only answer the original searcher. A quiet heartbeat lets the finder detect disconnects.
-function A:UpdatePositions(now,rank,x,y)
+local function listingPacket(action,token,map,box,rank,modifier,x,y)
+    return ("%s:%s:%d:%d:%d:%d:%d:%d"):format(action,token,map,box,rank,modifier,x*10000,y*10000)
+end
+
+function A:AnswerSearch(line,sender,guid)
+    if not available() or self.incoming or self.accepted or self.outgoing then return end
+    if #line > 64 then return end
+    local token, map, box = line:match("^Q:(%d+):(%d+):(%d+)$")
+    if not token or #token > 20 then return end
+    local key, name, target = identity(sender,guid)
+    if not key then return end
+    local effective,rank,modifier = self:Skill()
+    local here,x,y = self:CheckZone()
+    if not canOpen(effective, tonumber(box)) or here ~= tonumber(map) or not x then return end
+    local now = GetTime()
+    self.offers = self.offers or {}
+    local previous = self.offers[key]
+    if previous and previous.token == token and previous.expires > now then return end
+    local reply = listingPacket("A",token,here,box,rank,modifier,x,y)
+    if send(reply, target) then
+        self.offers[key] = {key=key,name=name,target=target,token=token,box=tonumber(box),
+            expires=now+searchWindow,mode="0",sent=now,x=x,y=y,rank=rank,modifier=modifier}
+        return
+    end
+    self.status = "On duty. Could not send the search reply to "..name.."."
+    self:Refresh()
+end
+
+-- Share changes only during the original search window.
+function A:UpdatePositions(now,effective,rank,modifier,x,y)
     for key,offer in pairs(self.offers or {}) do
         if offer.expires <= now then
             self.offers[key] = nil
-        elseif rank < self.required[offer.box] then
+        elseif not canOpen(effective, offer.box) then
             self:Reply(offer,"X")
             self.offers[key] = nil
         elseif now-offer.sent >= updateInterval and
-            (x ~= offer.x or y ~= offer.y or rank ~= offer.rank or now-offer.sent >= heartbeat) then
-            local packet = ("M:%s:%d:%d:%d:%d:%d"):format(offer.token,self.map,offer.box,rank,x*10000,y*10000)
+            (x ~= offer.x or y ~= offer.y or rank ~= offer.rank or modifier ~= offer.modifier) then
+            local packet = listingPacket("M",offer.token,self.map,offer.box,rank,modifier,x,y)
             if send(packet,offer.target) then
-                offer.sent,offer.x,offer.y,offer.rank = now,x,y,rank
+                offer.sent,offer.x,offer.y = now,x,y
+                offer.rank,offer.modifier = rank,modifier
             end
         end
     end
@@ -241,6 +329,15 @@ end
 function A:RemovePeer(sender, guid)
     local key = identity(sender,guid)
     if not key then return end
+    -- Offline notices can use First-Surname instead of the addon's First Surname.
+    if not self.rogues[key] then
+        for listingKey,rogue in pairs(self.rogues) do
+            if rogue.name:gsub("%s+","-") == sender then
+                key = listingKey
+                break
+            end
+        end
+    end
     self.rogues[key] = nil
     if self.offers then self.offers[key] = nil end
     local request = self.outgoing or self.incoming or self.accepted
@@ -269,17 +366,55 @@ function A:SystemLine(line)
     if sender then self:RemovePeer(sender) end
 end
 
+-- Channel and addon events can give different forms of the same name.
+-- Only resolve an alias inside the existing search, never for a new listing.
+local function peerKey(peers,key,sender,token,box)
+    if not peers then return key end
+    local exact = peers[key]
+    if exact then
+        -- The short key alone cannot distinguish two different surnames.
+        local full = displayName(sender)
+        if full and full:find(" ",1,true) and exact.name:find(" ",1,true) and full ~= exact.name then return end
+        return key
+    end
+    local short = key:match("^[^-]+")
+    local localKey = short.."-"
+    local localPeer = peers[localKey]
+    if localPeer and localPeer.token == token and localPeer.box == box then
+        local full = localPeer.name:gsub("%s+","-")
+        if full == sender or localPeer.name:lower() == short then
+            return localKey
+        end
+    end
+    return key
+end
+
 function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
     if issecretvalue and (issecretvalue(tag) or issecretvalue(message) or issecretvalue(route) or issecretvalue(sender)) then return end
-    if tag ~= prefix or route ~= "WHISPER" or type(sender) ~= "string" or type(message) ~= "string" or #message > 80 then return end
+    if tag ~= prefix or type(sender) ~= "string" or type(message) ~= "string" or #message > 80 then return end
+    if (route=="CHANNEL" or route=="WHISPER") and message:sub(1,2)=="Q:" then
+        self:AnswerSearch(message,sender,guid)
+        return
+    end
+    if route ~= "WHISPER" then return end
     local key,name,target = identity(sender,guid)
     if not key then return end
-    local action, token, map, box, rest = message:match("^([AMKNRXY]):(%d+):(%d+):(%d+):(.+)$")
-    if not action or #token > 20 or tonumber(map) ~= self:CheckZone() then return end
-    if action ~= "N" and not rest:match("^[%d:]+$") then return end
+    local action, token, map, box, rest = message:match("^([AMNRXY]):(%d+):(%d+):(%d+):(.+)$")
+    if not action or #token > 20 then return end
+    if tonumber(map) ~= self:CheckZone() then return end
+    if action ~= "N" and action ~= "A" and action ~= "M" and not rest:match("^[%d:]+$") then return end
     box = tonumber(box)
     local now = GetTime()
     local q = self.query
+    if action == "R" or (action == "N" and rest == "0") then
+        key = peerKey(self.offers,key,sender,token,box)
+    elseif action == "M" or (action == "N" and rest ~= "0") then
+        key = peerKey(self.rogues,key,sender,token,box)
+    elseif action == "X" then
+        key = peerKey(self.offers,key,sender,token,box)
+        if key then key = peerKey(self.rogues,key,sender,token,box) end
+    end
+    if not key then return end
     local offer = self.offers and self.offers[key]
     local matchingOffer = offer and offer.token == token and offer.box == box and offer.expires > now
     if action == "N" then
@@ -289,41 +424,40 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
             if full and full:find(" ",1,true) then
                 send(("N:%s:%d:%d:%s"):format(token,self.map,box,full),offer.target)
             end
-        elseif q and q.token == token and q.box == box then
+        elseif q and q.untilTime > now and q.token == token and q.box == box then
             local entry = self.rogues[key]
             local first = rest:match("^(%S+) %S+$")
-            if entry and entry.expires > now and first and first == entry.name and not rest:find("[%c|:%-]") then
+            if entry and first and first == entry.name and not rest:find("[%c|:%-]") then
                 entry.name = rest
                 self:Refresh()
             end
         end
         return
-    elseif action == "K" then
-        if matchingOffer and rest == "0" then offer.expires = now+searchWindow end
-        return
     elseif action == "X" and matchingOffer and rest == "0" then
         self.offers[key] = nil
         return
     elseif action == "A" or action == "M" then
-        if not q or q.token ~= token or q.box ~= box or not self.box or self.box.id ~= box then return end
+        if not q or q.untilTime <= now or q.token ~= token or q.box ~= box or (self.box and self.box.id or 0) ~= box then return end
         if not self.frame:IsShown() or self.outgoing or self.incoming or self.accepted then return end
         local existing = self.rogues[key]
-        if action == "A" and (q.untilTime <= now or existing) then return end
-        if action == "M" and (not existing or existing.expires <= now) then return end
-        local rank, x, y = rest:match("^(%d+):(%d+):(%d+)$")
-        rank,x,y = tonumber(rank),tonumber(x),tonumber(y)
-        if not rank or rank < self.box.need or rank > 1000 or not validPoint(x,y) then return end
+        if action == "A" and existing then return end
+        if action == "M" and not existing then return end
+        local rank, modifier, x, y = rest:match("^(%d+):(%-?%d+):(%d+):(%d+)$")
+        if not rank then return end
+        rank,modifier,x,y = tonumber(rank),tonumber(modifier),tonumber(x),tonumber(y)
+        local effective = self:EffectiveSkill(rank,modifier)
+        if not canOpen(effective, box) or rank > 1000 or effective > 1005 or not validPoint(x,y) then return end
+        q.fallbackAt = nil
         local entry = existing or {key=key,name=name,target=target,token=token,box=box,mode="0"}
         if name:find(" ",1,true) then entry.name = name end
-        entry.rank,entry.x,entry.y = rank,x/10000,y/10000
-        entry.expires = action == "M" and now+staleAfter or q.untilTime
+        entry.rank,entry.effective,entry.x,entry.y = rank,effective,x/10000,y/10000
         self.rogues[key] = entry
         if action == "A" then
             if not name:find(" ",1,true) then self:Reply(entry,"N") end
-            self.status = "Choose a rogue and request a pick."
+            self.status = self.box and "Click a name to whisper or request a pick below it." or "Click a name to whisper. Select a lockbox to request a pick."
         end
     elseif action == "R" then
-        if not matchingOffer then return end
+        if not matchingOffer or not self.required[box] then return end
         local mode,x,y = rest:match("^([12]):(%d+):(%d+)$")
         x,y = tonumber(x),tonumber(y)
         if not validPoint(x,y) then return end
@@ -331,7 +465,7 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
         if not name:find(" ",1,true) then name = offer.name end
         local request = {key=key,name=name,target=target,token=token,box=box,mode=mode,
             x=x/10000,y=y/10000,expires=now+30}
-        if not available() or self.outgoing or self.incoming or self.accepted or (self:Skill() or 0) < self.required[box] then
+        if not available() or self.outgoing or self.incoming or self.accepted or not canOpen(self:Skill(), box) then
             self:Reply(request, "X")
             return
         end
@@ -342,7 +476,10 @@ function A:Receive(tag, message, route, sender, _, _, _, _, _, _, _, guid)
         self.status = "New pick request from "..name
     else
         local request = self.outgoing or self.incoming or self.accepted
-        if action == "X" and q and q.token == token and q.box == box then self.rogues[key] = nil end
+        if action == "X" and q and q.token == token and q.box == box then
+            self.rogues[key] = nil
+            if not next(self.rogues) then self.status = self.searchPrompt end
+        end
         if not request or request.key ~= key or request.token ~= token or request.box ~= box or request.expires <= now then
             self:Refresh()
             return
@@ -365,7 +502,7 @@ end
 
 function A:Reply(request, action)
     local payload = request.mode
-    if action ~= "X" and action ~= "K" and action ~= "N" then
+    if action ~= "X" and action ~= "N" then
         local map,x,y = self:Location()
         if map ~= self.map then return false end
         payload = ("%s:%d:%d"):format(payload,x*10000,y*10000)
@@ -374,9 +511,11 @@ function A:Reply(request, action)
 end
 
 function A:Request(rogue, mode)
-    if busy() or not rogue or rogue.isPlayer or self.outgoing or self.incoming or self.accepted then return end
+    if busy() or not self.box or not rogue or rogue.isPlayer or self.outgoing or self.incoming or self.accepted then return end
     self:Scan()
-    if not self:CheckZone() or not self.query or self.rogues[rogue.key] ~= rogue or rogue.expires <= GetTime() then return end
+    if not self.box or not self:CheckZone() or not self.query or self.query.untilTime <= GetTime() then return end
+    if self.rogues[rogue.key] ~= rogue then return end
+    if not canOpen(rogue.effective, self.box.id) then return end
     if mode == "1" and not canInvite() then
         self.status = "Ask your group leader to invite the rogue, or request an invite."
     else
@@ -398,7 +537,7 @@ end
 function A:Respond(accept)
     local r = self.incoming
     if not r or busy() or not self:CheckZone() or self.incoming ~= r then return end
-    if r.expires <= GetTime() or not available() or (self:Skill() or 0) < self.required[r.box] then accept = false end
+    if r.expires <= GetTime() or not available() or not canOpen(self:Skill(), r.box) then accept = false end
     if accept and r.mode == "2" and not canInvite() then
         self.status = "Your group leader needs to invite "..r.name.."."
         self:Refresh()
@@ -415,6 +554,33 @@ function A:Respond(accept)
     self:Refresh()
 end
 
+local function tryComposer(open, ...)
+    if type(open) ~= "function" then return false end
+    local ok,result = pcall(open,...)
+    return ok and result ~= false
+end
+
+function A:OpenWhisper(rogue)
+    if not rogue or rogue.isPlayer or not self.frame:IsShown() or not self:CheckZone() then return end
+    if not self.query or self.query.untilTime <= GetTime() or self.rogues[rogue.key] ~= rogue then return end
+    -- Forever chat uses First-Surname. Preserve the original route for a
+    -- different realm or when the client only supplied a short name.
+    local target = rogue.target
+    if rogue.key:sub(-1) == "-" and rogue.name:find(" ",1,true) then target = rogue.name end
+    target = target:gsub("%s+","-")
+    if target:find("[%c|:]") then return end
+    -- Use the game's composer so native chat and chat replacements share
+    -- the same click path. Only the player submits the message.
+    if tryComposer(ChatFrameUtil and ChatFrameUtil.SendTell,target) then return end
+    if tryComposer(ChatFrame_SendTell,target) then return end
+    local draft = "/w "..target.." "
+    local frame = SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME
+    if tryComposer(ChatFrameUtil and ChatFrameUtil.OpenChat,draft,frame) then return end
+    if tryComposer(ChatFrame_OpenChat,draft,frame) then return end
+    self.status = "Open chat and type /w "..target.." to whisper."
+    self:Refresh()
+end
+
 function A:Invite()
     local r = self.accepted or self.outgoing
     if not r or busy() or r.expires <= GetTime() or not self:CheckZone() then return end
@@ -423,8 +589,11 @@ function A:Invite()
     if not canInvite() then self.status = "Ask your group leader to send the invitation."
     else
         local ok,result = pcall(invite,r.target)
-        if ok and result ~= false then self.status = "Invite requested for "..r.name.."."
-        else self.status = "Invite unavailable. Use the group menu." end
+        if ok and result ~= false then
+            self.status = "Invite requested for "..r.name.."."
+        else
+            self.status = "Invite unavailable. Use the group menu."
+        end
     end
     self:Refresh()
 end
@@ -433,27 +602,32 @@ function A:Tick()
     local now = GetTime()
     if self.joining and (channelID() or now >= self.joining) then
         self.joining = nil
-        self.status = channelID() and "Channel ready. Search or go on duty." or "Channel unavailable. Try again."
+        local pending = self.pendingSearch
+        self.pendingSearch = nil
+        if pending and channelID() then self:Search(false)
+        else self.status = channelID() and "Channel ready. Go on duty when ready." or "Channel unavailable. Try again." end
     end
     local map,x,y
     if self.duty or self.query or self.incoming or self.accepted or self.outgoing then map,x,y = self:CheckZone() end
-    local rank = self.duty and self:Skill() or 0
-    if self.duty and (not available() or rank == 0) then
-        self:Withdraw()
-    end
-    if map and self.duty then self:UpdatePositions(now,rank,x,y) end
-    for name, rogue in pairs(self.rogues) do
-        if rogue.expires <= now then self.rogues[name] = nil end
-    end
-    if self.query and self.query.renew <= now and self.frame:IsShown() then
-        self.query.renew = now+25
-        for _,rogue in pairs(self.rogues) do
-            self:Reply(rogue,"K")
+    if self.duty then
+        local effective,rank,modifier = self:Skill()
+        if not available() or not effective or not map then
+            self:Withdraw()
+        else
+            self:UpdatePositions(now,effective,rank,modifier,x,y)
         end
     end
-    if self.query and self.query.untilTime <= now and not next(self.rogues) then
-        self.query = nil
-        if not self.outgoing and not self.incoming and not self.accepted then self.status = "Search expired. Search again for fresh results." end
+    if self.query and now >= self.query.untilTime then
+        self:ClearSearch()
+        self.status = self.searchPrompt
+    elseif self.query and self.frame:IsShown() and not busy() and channelID() then
+        if self.query.fallbackAt and self.query.fallbackAt <= now then
+            self:StartWhisperSearch(self.query)
+        end
+        if self.query.roster and now >= (self.query.nextWhisper or 0) then
+            self.query.nextWhisper = now+1
+            self:PollMember(self.query)
+        end
     end
     for _, key in ipairs({"incoming","outgoing","accepted"}) do
         local r = self[key]

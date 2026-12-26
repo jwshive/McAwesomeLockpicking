@@ -283,18 +283,22 @@ function A:Build()
     end)
     self.dutyButton:SetScript("OnLeave",function() GameTooltip:Hide() end)
     local function cycle(step)
+        if #self.boxes == 0 then return end
+        local selected = 0
         for i, box in ipairs(self.boxes) do
-            if box == self.box then
-                self:Select(self.boxes[(i-1+step)%#self.boxes+1])
-                self:Refresh()
-                break
-            end
+            if box == self.box then selected = i; break end
         end
+        local index = (selected+step)%(#self.boxes+1)
+        self:Select(self.boxes[index])
+        self:Refresh()
     end
-    button(f,12,45,28,"<",function() cycle(-1) end)
-    button(f,44,45,28,">",function() cycle(1) end)
+    self.previousBox = button(f,12,45,28,"<",function() cycle(-1) end)
+    self.nextBox = button(f,44,45,28,">",function() cycle(1) end)
     self.boxLabel = label(f,84,51,470)
-    self.search = button(f,562,45,170,"Search this zone",function() self:Search() end)
+    self.search = button(f,562,45,170,"Search this zone",function()
+        self:Scan()
+        self:Search(true)
+    end)
     self.zone = label(f,14,84,320,true)
     self.title = label(f,350,84,370,true)
     self.canvas = CreateFrame("Frame",nil,f)
@@ -319,31 +323,48 @@ function A:Build()
     self.playerPin = marker(self.canvas)
     self.legend = label(f,14,330,320)
     self.meetingPin = marker(self.canvas)
-    local nameX, skillX, right = 350, 604, 732
+    local nameX, skillX, effectiveX, right = 350, 516, 606, 732
     self.rogueHeader = label(f,nameX,106,skillX-nameX-12,true)
     self.rogueHeader:SetText("Rogue")
-    self.skillHeader = label(f,skillX,106,right-skillX,true)
+    self.skillHeader = label(f,skillX,106,effectiveX-skillX-12,true)
     self.skillHeader:SetText("Skill Level")
+    self.effectiveHeader = label(f,effectiveX,106,right-effectiveX,true)
+    self.effectiveHeader:SetText("Effective Skill Level")
+    self.rogueHeader:SetFontObject(GameFontNormal)
+    self.skillHeader:SetFontObject(GameFontNormal)
+    self.effectiveHeader:SetFontObject(GameFontNormal)
     self.columnDivider = f:CreateTexture(nil,"ARTWORK")
     self.columnDivider:SetColorTexture(.18,.31,.43,1)
     self.columnDivider:SetPoint("TOPLEFT",skillX-12,-106)
     self.columnDivider:SetSize(1,17)
+    self.effectiveDivider = f:CreateTexture(nil,"ARTWORK")
+    self.effectiveDivider:SetColorTexture(.18,.31,.43,1)
+    self.effectiveDivider:SetPoint("TOPLEFT",effectiveX-12,-106)
+    self.effectiveDivider:SetSize(1,17)
     for i=1,5 do
         local y = 128+(i-1)*42
         local row = {label=label(f,nameX,y,skillX-nameX-12),pin=marker(self.canvas)}
-        row.skill = label(f,skillX,y,right-skillX)
-        row.skill:SetTextColor(.38,.85,.48)
-        local nameArea = CreateFrame("Frame",nil,f)
+        row.skill = label(f,skillX,y,effectiveX-skillX-12)
+        row.effective = label(f,effectiveX,y,right-effectiveX)
+        row.effective:SetTextColor(.38,.85,.48)
+        local nameArea = CreateFrame("Button",nil,f)
         nameArea:SetPoint("TOPLEFT",nameX,-y)
         nameArea:SetSize(skillX-nameX-12,15)
         nameArea:EnableMouse(true)
-        nameArea:SetScript("OnEnter",function()
+        nameArea:SetScript("OnClick",function() self:OpenWhisper(row.rogue) end)
+        nameArea:SetScript("OnEnter",function(b)
             if row.rogue then
                 local pin = row.rogue.isPlayer and self.playerPin or row.pin
                 pin.halo:Show()
+                if not row.rogue.isPlayer then
+                    GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
+                    GameTooltip:SetText("Click to whisper "..row.rogue.name)
+                    GameTooltip:Show()
+                end
             end
         end)
         nameArea:SetScript("OnLeave",function()
+            GameTooltip:Hide()
             row.pin.halo:Hide()
             self.playerPin.halo:Hide()
         end)
@@ -366,11 +387,14 @@ function A:Build()
     self.notice:SetWordWrap(true)
     self.notice:SetHeight(32)
     self:RefreshClassColor()
-    f:SetScript("OnShow",function() self:CheckZone(); self:Scan() end)
+    f:SetScript("OnShow",function()
+        self:CheckZone()
+        self:Scan()
+    end)
     f:SetScript("OnHide",function()
-        if self.query and not self.suppressed then
+        if (self.query or self.pendingSearch) and not self.suppressed then
             self:ClearSearch()
-            if not self.outgoing then self.status = "Ready to search this zone." end
+            if not self.outgoing then self.status = self.searchPrompt end
         end
     end)
 end
@@ -382,7 +406,8 @@ function A:Refresh()
     self.zone:SetText(info and info.name or "Location unavailable")
     self:DrawMap(map)
     local box = self.box
-    self.boxLabel:SetText(box and ("%s x%d   |cffffd45bSkill %d|r"):format(itemName(box.id),box.count,box.need) or "No supported boxes in your bags")
+    self.boxLabel:SetText(box and ("%s x%d   |cffffd45bSkill %d|r"):format(itemName(box.id),box.count,box.need)
+        or (#self.boxes>0 and "All rogues" or "All rogues  |  No supported boxes in your bags"))
     local rogue = select(2,UnitClass("player"))=="ROGUE"
     self.dutyButton:SetShown(rogue)
     self.dutyButton:SetText(self.duty and "Go off duty" or "Go on duty")
@@ -391,12 +416,14 @@ function A:Refresh()
     self.accept:SetEnabled(ready)
     self.decline:SetEnabled(ready)
     self.invite:SetEnabled(ready)
-    self.search:SetEnabled(ready and box~=nil and map~=nil and not r)
+    self.previousBox:SetEnabled(#self.boxes>0)
+    self.nextBox:SetEnabled(#self.boxes>0)
+    self.search:SetEnabled(ready and map~=nil and not r)
     local list = {}
     local w,h
     if map and C_Map.GetMapWorldSize then w,h = C_Map.GetMapWorldSize(map) end
     for _, entry in pairs(self.rogues) do
-        if map and map == self.map and entry.expires > GetTime() then
+        if map and map == self.map then
             local dx,dy = (entry.x-x)*(w or 1),(entry.y-y)*(h or 1)
             entry.distance = math.sqrt(dx*dx+dy*dy)
             list[#list+1] = entry
@@ -410,10 +437,12 @@ function A:Refresh()
     else self.playerPin:Hide() end
     local pages = math.max(1,math.ceil(#list/5))
     self.page = math.min(pages,math.max(1,self.page or 1))
-    self.title:SetText(("Available rogues  (%d)"):format(#list))
+    self.title:SetText(("Available Rogues  (%d)"):format(#list))
     self.rogueHeader:SetShown(not r)
     self.skillHeader:SetShown(not r)
+    self.effectiveHeader:SetShown(not r)
     self.columnDivider:SetShown(not r)
+    self.effectiveDivider:SetShown(not r)
     self.prev:SetShown(not r and self.page>1)
     self.next:SetShown(not r and self.page<pages)
     self.accept:SetShown(self.incoming~=nil)
@@ -425,23 +454,20 @@ function A:Refresh()
         row.rogue = entry
         row.nameArea:SetShown(entry~=nil)
         row.label:SetText("")
-        row.skill:SetText("")
+        row.label:SetTextColor(1,1,1)
+        row.skill:SetText(entry and tostring(entry.rank) or "")
+        row.effective:SetText(entry and tostring(entry.effective) or "")
         local remote = entry and not entry.isPlayer
         if not remote then row.pin:Hide() end
         row.mine:SetEnabled(ready)
         row.theirs:SetEnabled(ready)
-        row.mine:SetShown(remote or false)
-        row.theirs:SetShown(remote or false)
+        row.mine:SetShown(remote and box~=nil or false)
+        row.theirs:SetShown(remote and box~=nil or false)
         if entry and entry.isPlayer then
-            local skill = tostring(entry.rank)
-            if entry.modifier ~= 0 then
-                skill = ("%d (%d%+d)"):format(entry.rank,entry.base,entry.modifier)
-            end
             row.label:SetText("|cffffca21You|r   "..entry.name)
-            row.skill:SetText(skill)
         elseif entry then
+            row.label:SetTextColor(.34,.72,.95)
             row.label:SetText(entry.name)
-            row.skill:SetText(tostring(entry.rank))
             place(row.pin,self.canvas,entry.x,entry.y,entry.name,w and h and entry.distance)
         end
     end

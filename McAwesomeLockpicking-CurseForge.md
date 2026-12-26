@@ -2,23 +2,43 @@
 
 **Find a rogue who can open your lockbox in World of Warcraft: Forever.**
 
-Both players need McAwesome Lockpicking and McAwesome Configurator. Rogues choose when to share their Lockpicking rank and position. The finder lists responding rogues on your current zone map who report enough skill for your selected box.
+Both players need McAwesome Lockpicking and McAwesome Configurator. Rogues choose when to share their Lockpicking rank and position. Browse on-duty rogues in your zone even with empty bags, then select a box to see who can open it.
 
 ## Find a pick
 
-1. Left-click the lock icon on the minimap or type `/mclock` to open the finder. Use **<** and **>** to select a box. The finder counts matching containers in your carried bags and shows the required skill. It supports 23 container types. Bank contents stay outside the search.
-2. Click **Search this zone**. On first use, wait for the McAwesomeLocks channel to join, then click again if prompted.
-3. Pick a rogue from the nearest-first list. **Rogue** shows the character's full name when available. **Skill Level** shows their effective Lockpicking skill. Hover over a name to highlight its gold dot. Hover over the dot for the name, coordinates and estimated distance. If map artwork is unavailable, the dots appear on a coordinate grid.
-4. Click **Request + invite rogue** to offer an invitation or **Request + ask for invite** to ask the rogue to invite you. After acceptance, the designated inviter clicks **Send invite**. Group permissions still apply.
-5. Meet at the last reported position and trade the box in person. Click **Clear request** to end the meeting early.
+1. Left-click the lock icon on the minimap or type `/mclock` to open the finder. Leave **All rogues** selected to search at every skill level, even with empty bags.
+2. To filter by skill, use **<** and **>** to select a box from your carried bags. The finder shows the required skill. It supports 19 container types in World of Warcraft: Forever.
+3. Click **Search this zone** to find on-duty rogues. Search again after changing zones or switching between a box and **All rogues**.
+4. Click a rogue's name to open a whisper, even in **All rogues**. Type your message and press Enter to send it. The list shows the nearest rogues first. **Skill Level** is trained Lockpicking. **Effective Skill Level** adds five points and the game's gear modifier. Hover over a name to highlight its gold dot. Hover over the dot for coordinates and estimated distance. If map artwork is unavailable, the dots appear on a coordinate grid.
+5. With a box selected, click **Request + invite rogue** to offer an invitation or **Request + ask for invite** to ask the rogue to invite you. After acceptance, the designated inviter clicks **Send invite**. Group permissions still apply.
+6. Meet at the last reported position and trade the box in person. Click **Clear request** to end the meeting early.
+
+## Supported containers
+
+| Lockpicking skill | Containers |
+| ---: | --- |
+| 1 | Ornate Bronze Lockbox, Battered Junkbox, Small Locked Chest, Tazan's Satchel |
+| 25 | Heavy Bronze Lockbox |
+| 70 | Iron Lockbox, Worn Junkbox, Sturdy Locked Chest |
+| 125 | Strong Iron Lockbox |
+| 175 | Steel Lockbox, Sturdy Junkbox, Ironbound Locked Chest |
+| 225 | Reinforced Steel Lockbox, Mithril Lockbox, Thorium Lockbox, Eternium Lockbox |
+| 250 | Heavy Junkbox, Reinforced Locked Chest |
+| 275 | Thaurissan Family Jewels |
 
 ## Offer lockpicking
 
-While on duty, you appear at the top of **Available rogues** as **You**. Your row shows your name and effective skill. The finder counts the game's skill modifier once. For example, with 270 trained skill and a +5 bonus from Dark Leather Gloves, you see **275 (270+5)** and qualify for a 275 lock. You can see yourself before searching or without a box. Selecting a box above your effective skill hides your row.
+While on duty, you appear at the top of **Available Rogues** as **You**, even before searching or without a box. Your row shows the same two skill values as other rogues.
+
+The finder compares the lock requirement with your **Effective Skill Level**. At **270** trained skill, your effective level is **275**, enough for all 19 supported containers. With +5 from Dark Leather Gloves, your trained skill stays **270** and your effective level rises to **280**.
 
 Open `/mclock` and click **Go on duty** outside combat. If the channel is joining, click again once ready. Closing the window keeps you available. Choose **Accept** or **Decline** when a request arrives. Click **Go off duty** to stop sharing. Reloading also ends duty.
 
-Searches send a short chat line containing the map and item IDs to the shared McAwesomeLocks channel. Replies, movement updates and requests use addon whispers. New rogues can respond for 45 seconds. With the updated addon on both sides, listed rogues report movement about every three seconds while the finder stays open. A live listing expires after 20 seconds without updates. Closing the finder or changing boxes ends the search.
+Whispers work with the standard World of Warcraft: Forever chat window. To invite someone who whispers you, right-click their name in the chat message and choose the group invitation option in the game's player menu.
+
+Each click on **Search this zone** sends an addon query and a short chat message with the map and item IDs to McAwesomeLocks. If nobody replies within three seconds, the finder tries private addon whispers to channel members when the roster is available. Check the status at the bottom of the finder if the list stays empty.
+
+Search results stay visible for 30 seconds. During that time, moving rogues update their gold dots about every three seconds. Going off duty removes the rogue's row and dot immediately. Click **Search this zone** again for a fresh list.
 
 The customer shares their location when requesting a pick. The meeting dot shows the last position reported during the request. Unanswered requests expire after 30 seconds and accepted meetings after 90 seconds.
 

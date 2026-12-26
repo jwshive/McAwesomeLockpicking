@@ -34,7 +34,7 @@ function A:RegisterSettings()
         id=self.id, label="Lockpicking", apiVersion=1, profileVersion=1, order=110,
         settings={{title="Lockpicking display", controls={
             {type="button", label="Open finder", onClick=function()
-                if not A.suppressed then A.frame:Show() end
+                if not A.suppressed and not A.frame:IsShown() then A:Toggle() end
             end},
             {type="checkbox", key="hideWhileInCombat", label="Hide while in combat", default=false, transferable=true},
             {type="checkbox", key="showMinimap", label="Show minimap button", default=true, transferable=true},

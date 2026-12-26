@@ -6,11 +6,12 @@ A.defaults = { hideWhileInCombat = false, locked = false, scale = 1, x = 0, y = 
 A.settings = {}
 A.rogues = {}
 A.boxes = {}
-A.status = "Select a box, then search your zone."
+A.searchPrompt = "Click Search this zone to find available rogues."
+A.status = A.searchPrompt
 
--- Known container IDs, independent of the language of the item link.
+-- Only containers with a known Forever loot, fishing, pickpocket or quest source.
 A.required = {
-    [3746]=25, [7209]=1, [208838]=1, [227937]=175, [241233]=305,
+    [7209]=1,
     [4632]=1, [4633]=25, [4634]=70, [4636]=125, [4637]=175,
     [4638]=225, [5758]=225, [5759]=225, [5760]=225,
     [16882]=1, [16883]=70, [16884]=175, [16885]=250,
@@ -21,13 +22,14 @@ local function plain(value)
     if not issecretvalue or not issecretvalue(value) then return value end
 end
 
--- Use one skill snapshot. The client aggregates equipment bonuses in modifier.
-local function effectiveSkill(rank, modifier)
+-- Use the same calculation for local and remote rogues. The client already
+-- aggregates equipment bonuses in modifier.
+function A:EffectiveSkill(rank, modifier)
     rank, modifier = plain(rank), plain(modifier)
     if type(rank) ~= "number" or rank <= 0 then return end
     if type(modifier) ~= "number" then modifier = 0 end
-    local total = rank + modifier
-    if total > 0 then return total, rank, modifier end
+    local modified = rank + modifier
+    if modified > 0 then return modified + 5, rank, modifier end
 end
 
 function A:Skill()
@@ -35,13 +37,13 @@ function A:Skill()
     if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
         local ok, info = pcall(C_SkillInfo.GetSkillLineInfoByID, 633)
         if ok and type(plain(info)) == "table" and type(plain(info.rank)) == "number" then
-            return effectiveSkill(info.rank, info.modifier)
+            return self:EffectiveSkill(info.rank, info.modifier)
         end
     end
     if GetNumSkillLines and GetSkillLineInfo then
         for i = 1, GetNumSkillLines() do
             local name, header, _, rank, _, modifier = GetSkillLineInfo(i)
-            if not header and name == "Lockpicking" then return effectiveSkill(rank, modifier) end
+            if not header and name == "Lockpicking" then return self:EffectiveSkill(rank, modifier) end
         end
     end
 end
@@ -81,7 +83,6 @@ function A:Scan()
     self.boxes = boxes
     if self.box and not byID[self.box.id] then self:Select(nil) end
     if self.box then self.box = byID[self.box.id] end
-    if not self.box and #boxes > 0 then self:Select(boxes[1]) end
     self:Refresh()
 end
 
@@ -89,7 +90,7 @@ function A:Select(box)
     self.box = box
     self:ClearSearch()
     if self.outgoing or self.incoming or self.accepted then return end
-    self.status = box and "Ready to search this zone." or "No supported lockboxes in your bags."
+    self.status = self.searchPrompt
 end
 
 function A:CombatVisibility()
@@ -110,7 +111,9 @@ end
 function A:Toggle()
     if self.suppressed then self.restore = false
     elseif self.frame:IsShown() then self.frame:Hide()
-    else self.frame:Show() end
+    else
+        self.frame:Show()
+    end
 end
 
 function A:Event(event, ...)
