@@ -1,12 +1,12 @@
-# McAwesome Lockpicking
+# Lockpick Finder
 
 <p align="center">
-  <img src="McAwesomeLockpicking/Media/Icon.png" alt="McAwesome Lockpicking icon" width="220">
+  <img src="McAwesomeLockpicking/Media/Icon.png" alt="Lockpick Finder icon" width="220">
 </p>
 
 **Find a rogue who can open your lockbox in World of Warcraft: Forever.**
 
-Both players need McAwesome Lockpicking and McAwesome Configurator. Rogues choose when to share their Lockpicking rank and position. Browse on-duty rogues in your zone even with empty bags, then select a box to see who can open it.
+Both players need Lockpick Finder and McAwesome Configurator. Rogues choose when to share their Lockpicking rank and position. Browse on-duty rogues in your zone even with empty bags, then select a box to see who can open it.
 
 ## Find a pick
 
@@ -54,7 +54,7 @@ The [overlay placement data](McAwesomeLockpicking/MapOverlays.lua) comes from Op
 
 ## Configuration
 
-Right-click the minimap icon, use `/mclock options` or click **Settings** in the finder to open the Lockpicking tab in McAwesome Configurator. Drag the icon around the minimap or turn off **Show minimap button**. Drag the window to move it, lock its position or adjust its scale. Escape closes the finder.
+Right-click the minimap icon, use `/mclock options` or click **Settings** in the finder to open the **Lockpick Finder** tab in McAwesome Configurator. Drag the icon around the minimap or turn off **Show minimap button**. Drag the window to move it, lock its position or adjust its scale. Escape closes the finder.
 
 **Hide while in combat** defaults to off. When enabled, the finder and minimap button hide during combat. The finder returns if it was open, and the button returns if enabled.
 

@@ -1110,9 +1110,13 @@ def test_settings_and_colors():
     p = g.provider
     g.A.RegisterSettings(g.A)
     assert not p.get("hideWhileInCombat")
-    assert g.A.headings[1].text == "McAwesome Lockpicking"
+    assert "## Title: Lockpick Finder" in TOC
+    assert p.id == NAME and p.label == "Lockpick Finder"
+    assert g.A.headings[1].text == "Lockpick Finder"
+    g.A.minimapButton.OnEnter(g.A.minimapButton)
+    assert g.GameTooltip.text == "Lockpick Finder"
     assert g.A.headings[6].text == "Effective Skill Level"
-    assert g.A.headings[7].text == "McAwesome Lockpicking Options"
+    assert g.A.headings[7].text == "Lockpick Finder Options"
     assert g.A.headings[1].red == .34
     for table, red in [(g.RAID_CLASS_COLORS,.5),(g.CUSTOM_CLASS_COLORS,.8)]:
         table.MAGE = g.C_Map.GetPlayerMapPosition()

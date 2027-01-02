@@ -1,4 +1,10 @@
-# McAwesome Lockpicking for World of Warcraft: Forever
+# Lockpick Finder for World of Warcraft: Forever
+
+## 1.2.1
+
+### Changed
+
+- Renamed McAwesome Lockpicking to **Lockpick Finder** in the addon list, finder window, minimap tooltip and settings. Existing settings and the `/mclock` command carry over.
 
 ## 1.2.0
 

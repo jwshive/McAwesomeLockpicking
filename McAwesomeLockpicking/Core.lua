@@ -1,5 +1,6 @@
 local id, A = ...
 A.id = id
+A.displayName = "Lockpick Finder"
 A.clientLabel = "WoW Forever"
 A.defaults = { hideWhileInCombat = false, locked = false, scale = 1, x = 0, y = 0,
     showMinimap = true, minimapAngle = 205 }

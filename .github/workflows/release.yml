@@ -1,4 +1,4 @@
-name: Validate and release McAwesome Lockpicking
+name: Validate and release Lockpick Finder
 
 on:
   push:
@@ -22,7 +22,7 @@ concurrency:
 env:
   ADDON_DIR: McAwesomeLockpicking
   CURSEFORGE_ADDON_URL: ""
-  DISPLAY_NAME: McAwesome Lockpicking
+  DISPLAY_NAME: Lockpick Finder
   TAG_SLUG: mcawesome-lockpicking
   CURSEFORGE_GAME_VERSION: "1.60.1"
   REQUIRES_CONFIGURATOR: "true"

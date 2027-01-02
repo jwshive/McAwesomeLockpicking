@@ -22,17 +22,17 @@ end
 
 local function apply(source)
     local values = A:Normalize(source)
-    if not values then return false,"Invalid Lockpicking settings." end
+    if not values then return false,"Invalid "..A.displayName.." settings." end
     for key,value in pairs(values) do A.settings[key] = value end
     A:Layout()
     A:CombatVisibility()
-    return true,"Lockpicking settings applied."
+    return true,A.displayName.." settings applied."
 end
 
 function A:RegisterSettings()
     self.provider = self.provider or {
-        id=self.id, label="Lockpicking", apiVersion=1, profileVersion=1, order=110,
-        settings={{title="Lockpicking display", controls={
+        id=self.id, label=self.displayName, apiVersion=1, profileVersion=1, order=110,
+        settings={{title=self.displayName.." display", controls={
             {type="button", label="Open finder", onClick=function()
                 if not A.suppressed and not A.frame:IsShown() then A:Toggle() end
             end},
@@ -52,7 +52,7 @@ function A:RegisterSettings()
         reset=function() return apply(A.defaults) end,
         exportProfile=function() return A:Normalize(A.settings) end,
         preflightImport=function(snapshot)
-            if not A:Normalize(snapshot) then return false,"Invalid Lockpicking settings." end
+            if not A:Normalize(snapshot) then return false,"Invalid "..A.displayName.." settings." end
             return true,"Ready to import."
         end,
         importProfile=apply,
@@ -62,7 +62,7 @@ function A:RegisterSettings()
         local panel = CreateFrame("Frame")
         local title = panel:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
         title:SetPoint("TOPLEFT",16,-16)
-        title:SetText("McAwesome Lockpicking Options")
+        title:SetText(self.displayName.." Options")
         table.insert(self.headings,title)
         self:RefreshClassColor()
         local open = CreateFrame("Button",nil,panel,"UIPanelButtonTemplate")
@@ -70,7 +70,7 @@ function A:RegisterSettings()
         open:SetSize(180,26)
         open:SetText("Open Configurator")
         open:SetScript("OnClick",function() config:OpenToAddon(self.id) end)
-        Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(panel,"McAwesome Lockpicking"))
+        Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(panel,self.displayName))
         self.launcher = panel
     end
 end
