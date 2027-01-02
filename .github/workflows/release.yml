@@ -21,7 +21,7 @@ concurrency:
 
 env:
   ADDON_DIR: McAwesomeLockpicking
-  CURSEFORGE_ADDON_URL: ""
+  CURSEFORGE_ADDON_URL: "https://www.curseforge.com/wow/addons/mcawesome-lockpicking"
   DISPLAY_NAME: Lockpick Finder
   TAG_SLUG: mcawesome-lockpicking
   CURSEFORGE_GAME_VERSION: "1.60.1"
